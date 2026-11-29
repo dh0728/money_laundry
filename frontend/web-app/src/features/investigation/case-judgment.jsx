@@ -55,6 +55,12 @@ export function CaseJudgment({ row, actor, startReview, save, onSavedClose, onRe
   const actionLabel = pending ? '조사 시작' : '판정';
   const eligible = canJudgePreviewCase(row, actor);
   const actionEnabled = pending ? canStart : eligible && !result;
+  // 버튼이 꺼진 이유를 마우스를 올리면 보여 준다(검수 체크리스트 24번).
+  const disabledReason = actionEnabled ? undefined
+    : !row.open || row.verdict !== 'unjudged' || result ? '판정 완료'
+      : !row.assigned && !(actor?.source === 'fixture' && actor.role === 'ADMIN') ? '담당 아님'
+        : pending && row.unread ? '읽기 전'
+          : undefined;
   const reasonLabel = judgmentReasonLabels[reasonCategory];
   const details = { rationale };
   const valid = eligible && (verdict === 'normal' || verdict === 'abnormal') && Boolean(reasonLabel)
@@ -123,7 +129,7 @@ export function CaseJudgment({ row, actor, startReview, save, onSavedClose, onRe
 
   return <>
     <PrimaryButton tone="brand" className="case-judgment-trigger" disabled={!actionEnabled || starting}
-      aria-busy={starting || undefined}
+      aria-busy={starting || undefined} title={disabledReason} aria-description={disabledReason}
       aria-haspopup={pending ? undefined : 'dialog'}
       aria-controls={pending ? undefined : 'case-judgment-dialog'}
       onHold={open}>{actionLabel}</PrimaryButton>

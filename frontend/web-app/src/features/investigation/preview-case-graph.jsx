@@ -49,7 +49,7 @@ function casesSharingEvidence(active, cases) {
 const formatAmount = new Intl.NumberFormat('ko-KR');
 function riskLegend() {
   const labels = modelRiskLabels();
-  return { high: `위험 · ${labels.high}`, medium: `주의 · ${labels.medium}`, low: `낮음 · ${labels.low}`, unknown: labels.unknown };
+  return { high: `위험 ${labels.high}`, medium: `주의 ${labels.medium}`, low: `낮음 ${labels.low}`, unknown: labels.unknown };
 }
 const hopSteps = [1, 2, 3, 4, 5];
 const allGraphRelations = ':all-relations:';
@@ -58,7 +58,7 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
   network, selection, onSelect, shownCases, highlightedCase, onHighlight, hiddenCases, onVisibilityChange,
   showSankeySample, accountCount, ownerCount }) {
   const trigger = useRef(null);
-  const [expanded, setExpanded] = useState(() => window.innerWidth > 768);
+  const [expanded, setExpanded] = useState(() => window.innerWidth >= 1600);
   function closeOnEscape(event) {
     if (event.key !== 'Escape' || event.defaultPrevented || !expanded) return;
     event.preventDefault();
@@ -106,7 +106,7 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
         ? '띠의 굵기는 거래 건수를 나타냅니다.'
         : ownerView
         ? '소유주 블록에 계좌를 모아 표시합니다. 왼쪽은 수취, 오른쪽은 송금입니다.'
-        : '가로 · 돈이 처음 출발한 계좌에서 송금 방향으로 건너간 횟수(홉) / 세로 · 같은 홉 안에서 위가 이른 시각'}</Text>
+        : '가로 홉, 세로 시각'}</Text>
       {!sankeyView && <Box className="preview-graph-detail-toggle">
         <Box as="label" htmlFor="case-graph-details">그래프 거래 라벨 표시</Box>
         <Text as="span"><SquishSwitchControl id="case-graph-details" label="그래프 거래 라벨 표시"
@@ -119,15 +119,15 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
       </Box>
       {showContext && hasContext && <Box as="ul" className="preview-graph-role-legend" aria-label="거래 구분">
         <Box as="li"><Text as="i" className="preview-graph-role-mark" data-graph-role="subject" data-graph-lens={sankeyView ? 'sankey' : 'line'}
-          aria-hidden="true" />{transactionRoleLabels.subject} · 이 Alert에서 판정하는 거래</Box>
+          aria-hidden="true" />{transactionRoleLabels.subject}</Box>
         <Box as="li"><Text as="i" className="preview-graph-role-mark" data-graph-role="context" data-graph-lens={sankeyView ? 'sankey' : 'line'}
-          aria-hidden="true" />{transactionRoleLabels.context} · {sankeyView ? '흐린 띠' : '흐린 점선'}</Box>
+          aria-hidden="true" />{transactionRoleLabels.context}</Box>
         {!sankeyView && <Box as="li"><Text as="i" className="preview-graph-role-mark" data-graph-role="context-account"
           data-graph-lens={ownerView ? 'owner' : 'line'} aria-hidden="true" />
-          {ownerView ? '점선 테두리 계좌' : '속이 빈 원'} · {transactionRoleLabels.context}에만 나오는 계좌</Box>}
+          {transactionRoleLabels.context} 계좌</Box>}
       </Box>}
       <Box className="preview-graph-picker">
-        <Box as="label" htmlFor="case-graph-selection">계좌·연결 선택</Box>
+        <Box as="label" htmlFor="case-graph-selection">계좌와 연결 선택</Box>
         <FormDropdown id="case-graph-selection" value={selection ?? allGraphRelations} disabled={!network.nodes.length}
           size="sm" triggerClassName="preview-graph-picker-trigger" optionsClassName="preview-graph-picker-options"
           onValueChange={value => onSelect(value === allGraphRelations ? undefined : value)}>
@@ -162,7 +162,7 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
         </Box>
         {!anchor && <Text id="case-graph-hops-hint">계좌를 선택하면 범위를 조절할 수 있습니다.</Text>}
       </Box>
-      <Heading level={4}>색상 · 모델 위험도</Heading>
+      <Heading level={4}>모델 위험도</Heading>
       <Box as="ul" className="preview-graph-legend" aria-label="모델 위험도">
         {Object.entries(riskLegend()).map(([value, label]) =>
           <Box as="li" key={value}><Text as="i" className="preview-graph-risk-mark" data-graph-risk={value} aria-hidden="true" />{label}</Box>)}
@@ -187,7 +187,7 @@ function DirectTransferChart({ flow, layers, returnLinks, linkAction, flowPulse,
   const space = step => Number.parseFloat(root.getPropertyValue(`--aml-space-${step}`));
   const side = space(64) + space(8);
   const amountRows = (label, amounts) => flowAmounts(amounts).map(([currency, amount]) => ({
-    label: `${label} · ${currency}`, value: flowAmount(amount, currency), color: dataSeriesColors.teal,
+    label: `${label} ${currency}`, value: flowAmount(amount, currency), color: dataSeriesColors.teal,
   }));
   const scoreRow = entry => ({ label: '최고 모델 점수', value: flowRiskLabel(entry), color: flowRiskColor(entry) });
   const { offsetFor, nodeHandlers, activeId } = useSpringNodeDrag(zoom);
@@ -200,7 +200,7 @@ function DirectTransferChart({ flow, layers, returnLinks, linkAction, flowPulse,
   ] : [];
   return <Box as="figure" className="preview-graph-sankey" data-export-visualization style={{ '--sankey-lanes': lanes }}
     aria-label={`송금에서 수취로 · 계좌 ${nodes.length}개 · 경로 ${links.length}개`}>
-    <Box as="figcaption">띠 두께 · 거래 건수</Box>
+    <Box as="figcaption">띠 두께 = 거래 건수</Box>
     <SankeyChart data={flow} layout={layoutCaseSankey}
       className="preview-graph-sankey-chart" aspectRatio="auto" interactionLabel="송금 → 수취 연결선 선택"
       margin={{ top: space(8), right: side, bottom: space(8), left: side }}

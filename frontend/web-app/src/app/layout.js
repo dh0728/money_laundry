@@ -17,7 +17,7 @@ import { csvDownloadEntry, inDateRange, QueryRadio, setupQueryControls, Workspac
 import { dashboardFixtureBoardPage, dashboardFixtureResponse, dashboardFixtures, dashboardPeriodEnd, dashboardRecordCodes } from '../mocks/dashboard-fixtures.js';
 import { personalWorkHistory } from '../features/dashboard/personal-work-history.js';
 import { liveCaseSignatures, liveCodes, liveLoadedAt, liveSource, liveSourceLoaded, loadLiveSource, markLiveJudged, markLiveReviewStarted, rebuildLiveSource,
-  resetLiveSource } from '../features/investigation/live-data.js';
+  resetLiveSource, serverIdFromCode } from '../features/investigation/live-data.js';
 import { changeLiveEpisode, editLiveTransactions, markLiveRead, saveLiveJudgment, startLiveReview } from '../features/investigation/live-actions.js';
 import { liveWorkRequests, liveWorkRequestsReady, loadLiveWorkRequests, readLiveWorkRequests, resetLiveWorkRequests, resolveLiveWorkRequest,
   sendLiveWorkRequest } from '../features/investigation/live-work-requests.js';
@@ -232,7 +232,7 @@ function renderLiveRefreshStatus() {
   const minutes = Math.floor((Date.now() - loadedAt) / minuteMs);
   const age = minutes < 1 ? '방금 기준' : `${minutes}분 전 기준`;
   button.toggleAttribute('data-changes', unshownLiveChanges > 0);
-  button.querySelector('#live-refresh-label').textContent = unshownLiveChanges ? `변경 ${unshownLiveChanges}건 · 반영` : age;
+  button.querySelector('#live-refresh-label').textContent = unshownLiveChanges ? `변경 ${unshownLiveChanges}건 반영` : age;
   button.title = unshownLiveChanges ? `다른 사람이 바꾼 ${unshownLiveChanges}건이 있습니다. 누르면 지금 화면에 반영합니다. (${age})`
     : `화면 데이터 ${age}. 누르면 새로 받습니다.`;
 }
@@ -266,7 +266,6 @@ function TabGroup(group) {
 function AccountControls() {
   const context = TextHTML(
     TextHTML(profileName, 'id="profile-display-name" data-preview-user-name') +
-    TextHTML('·', 'aria-hidden="true"') +
     TextHTML(profileRole, 'data-preview-user-role'),
     'id="profile-context" class="account-text"',
   );
@@ -1345,6 +1344,7 @@ function renderSearchResults() {
       searchResults.replaceChildren(list);
     }
     const visible = matches.slice(0, 30);
+    list.querySelector('[data-search-more]')?.remove();
     const existing = new Map([...list.children].map(row => [row.firstElementChild.dataset.searchCode, row]));
     const visibleCodes = new Set(visible);
     for (const [code, row] of existing) if (!visibleCodes.has(code)) row.remove();
@@ -1353,6 +1353,12 @@ function renderSearchResults() {
       const current = list.children[index];
       if (row !== current) list.insertBefore(row, current ?? null);
     });
+    // 30건에서 자른 사실을 목록 맨 위에 보여 준다(검수 체크리스트 39번).
+    if (matches.length > visible.length) {
+      list.prepend(HTMLNode(BoxHTML(TextHTML(
+        `${visible.length} / ${matches.length.toLocaleString('ko-KR')}건`, 'class="search-more-note"', 'p'),
+      'data-search-more', 'li')));
+    }
   } else {
     searchResults.replaceChildren(HTMLFragment(TextHTML('검색 결과가 없습니다.', '', 'p')));
   }
@@ -1525,7 +1531,7 @@ function renderNotifications(arrivalIds) {
     onClick: () => openWorkRequest(),
   }, '요청 보내기'));
   const requests = workRequests(actor).map(item => ({
-    id: item.id, title: `${item.sender === actor.username ? '보낸 요청' : [item.recipient, item.assignee].includes(actor.username) ? '받은 요청' : '담당 변경 알림'} · ${workRequestTypes[item.type].label} · ${requestStateLabels[item.state]}`,
+    id: item.id, title: `${item.sender === actor.username ? '보낸 요청' : [item.recipient, item.assignee].includes(actor.username) ? '받은 요청' : '담당 변경 알림'}: ${workRequestTypes[item.type].label} ${requestStateLabels[item.state]}`,
     time: new Date(item.at), read: !item.unreadFor.includes(actor.username), request: item,
   })).sort((left, right) => right.time - left.time);
   // 서버 알림은 페이지로 나뉘므로 업무 요청은 첫 페이지 위에 둔다.
@@ -1628,12 +1634,18 @@ async function loadNotificationCases(item, host) {
   try {
     const result = await fetchNotificationCases(item.id, 0);
     if (!notificationDialog.open || openedNotificationId !== item.id) return;
+    // 서버 번호 대신 화면과 같은 업무 코드(A-…, E-…)로 보이고, 20건에서 자르면 남은 수를 알린다(검수 체크리스트 15·29번).
+    const codes = new Map(liveSource().cases.map(row => [`${row.code[0]}${serverIdFromCode(row.code)}`, row.code]));
     const list = HTMLNode(BoxHTML('', '', 'ul'));
     for (const record of result.content) {
+      const prefix = record.kind === 'ALERT' ? 'A' : 'E';
       const row = HTMLNode(BoxHTML('', '', 'li'));
-      row.textContent = record.kind === 'ALERT' ? `Alert ${record.alertId ?? record.caseId}` : `Episode ${record.caseId}`;
+      const code = codes.get(`${prefix}${record.caseId}`);
+      row.append(code ? HTMLNode(TextHTML(code, '', 'code')) : `${record.kind === 'ALERT' ? 'Alert' : 'Episode'} ${record.caseId}`);
       list.append(row);
     }
+    const rest = (result.totalElements ?? 0) - result.content.length;
+    if (rest > 0) list.append(HTMLNode(BoxHTML(TextHTML(`외 ${rest.toLocaleString('ko-KR')}건`, 'class="notification-more-note"', 'span'), '', 'li')));
     if (list.children.length) host.replaceChildren(list);
   } catch {
     if (notificationDialog.open && openedNotificationId === item.id) host.textContent = '연결된 업무를 불러오지 못했습니다.';

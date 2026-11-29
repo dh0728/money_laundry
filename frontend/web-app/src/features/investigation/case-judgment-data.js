@@ -18,7 +18,7 @@ export const judgmentReasonLabels = Object.freeze({
 
 export function previewJudgmentReason({ reason, reasonCategory }) {
   const label = Object.hasOwn(judgmentReasonLabels, reasonCategory) ? judgmentReasonLabels[reasonCategory] : '';
-  return label ? `${label} · ${reason}` : reason;
+  return label ? `${label}: ${reason}` : reason;
 }
 
 try {

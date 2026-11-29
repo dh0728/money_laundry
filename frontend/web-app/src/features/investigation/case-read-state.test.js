@@ -83,7 +83,7 @@ test('a pending case requires an explicit start and a saved judgment completes i
   expect(completed).toMatchObject({ status: '처리 완료', verdict: 'normal', open: false,
     judgment: { evidence: '대조한 원장', observations: '거래 금액 확인', reason: '정상 영업 확인',
       reasonCategory: 'normal-business', reviewer: '분석가' } });
-  expect(previewJudgmentReason(completed.judgment)).toBe('정상 영업 거래 · 정상 영업 확인');
+  expect(previewJudgmentReason(completed.judgment)).toBe('정상 영업 거래: 정상 영업 확인');
   vi.resetModules();
   const { dashboardFixtures: persistedFixtures } = await import('../../mocks/dashboard-fixtures.js');
   expect(persistedFixtures(fixture).cases[0].judgment).toEqual(completed.judgment);

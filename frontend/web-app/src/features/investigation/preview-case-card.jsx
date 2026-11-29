@@ -90,7 +90,7 @@ export function EpisodeAlertSummary({ codes, complete = Boolean(codes) }) {
   if (!complete && !codes?.length) return <Text as="span">샘플에 소속 Alert 정보 없음</Text>;
   if (!codes.length) return <Text as="span">소속 Alert 0건</Text>;
   return <Text as="span" className="semantic-tag-group">
-    <Text as="span">{complete ? `${codes.length}건` : `추가 연결 ${codes.length}건 · 기존 소속 정보 없음`}</Text>
+    <Text as="span">{complete ? `${codes.length}건` : `추가 연결 ${codes.length}건, 기존 소속 정보 없음`}</Text>
     {codes.map(code => <Text as="code" key={code}>{code}</Text>)}
   </Text>;
 }
@@ -122,12 +122,12 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
         {status === '처리 완료' && <CaseCompletionTag completedAt={row.completedAt} />}
       </Box>
       <Box as="dl">
-        {sharedEvidence && <Field label="공통 근거">거래 {sharedEvidence.transactions}건 · 계좌 {sharedEvidence.accounts}개</Field>}
+        {sharedEvidence && <Field label="공통 근거">거래 {sharedEvidence.transactions}건, 계좌 {sharedEvidence.accounts}개</Field>}
         <Field label="패턴"><PatternTag emphasis="solid">{pattern}</PatternTag></Field>
         <Field label="계좌 흐름">{flow}</Field>
         <Field label="거래 기간"><TransactionPeriod related={related} /></Field>
         <Field label="거래 건수">{related.length}건</Field>
-        <Field label="거래 금액">{totals.join(' · ') || '—'}</Field>
+        <Field label="거래 금액">{totals.join(', ') || '—'}</Field>
         {isEpisode && (sharedEvidence
           ? <Field label="소속 Alert"><EpisodeAlertSummary codes={row.linkedAlertCodes} complete={row.linkedAlertCodesComplete} /></Field>
           : <Field label="Alert 건수">{row.linkedAlerts}건</Field>)}

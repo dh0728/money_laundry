@@ -14,4 +14,10 @@
   gap: var(--grid-gap, var(--aml-space-8, calc(var(--spacing) * 2)));
   min-inline-size: 0;
 }
+.aml-text-parts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--aml-space-12);
+}
 .aml-text[data-tone="muted"] { color: var(--muted-text, var(--muted-foreground)) }
