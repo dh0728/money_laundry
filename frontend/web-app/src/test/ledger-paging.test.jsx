@@ -76,8 +76,8 @@ describe('원장 서버 목록', () => {
   });
 });
 
-describe('원장 화면 더 보기', () => {
-  it('세 목록을 따로 20건씩 이어 붙이고, 검색·상위 선택이 바뀌면 page=0부터 다시 조회한다', async () => {
+describe('원장 화면 페이지와 더 보기', () => {
+  it('통합 테이블 맨 위 단계는 20건씩 페이지로 넘기고, 펼친 줄 안은 이어 붙이며, 검색·상위 선택이 바뀌면 page=0부터 다시 조회한다', async () => {
     vi.useFakeTimers();
     const source = fakeSource();
     render(<LedgerWorkspace source={source} tableView />);
@@ -86,16 +86,21 @@ describe('원장 화면 더 보기', () => {
     expect(screen.getAllByRole('searchbox')).toHaveLength(1);
     expect(screen.getByText(/소유주 20 \/ 45명/)).toBeTruthy();
     expect(screen.queryByText('소유주#00021')).toBeNull();
+    expect(screen.queryByRole('button', { name: '소유주 20건 더 보기' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '소유주 20건 더 보기' }));
+    const pages = within(screen.getByRole('navigation', { name: '소유주 페이지 이동' }));
+    fireEvent.click(pages.getByRole('button', { name: '다음' }));
     await flush();
     expect(source.calls.owners.at(-1)).toMatchObject({ page: 1 });
-    expect(screen.getByText('소유주#00001')).toBeTruthy();
+    expect(screen.queryByText('소유주#00001')).toBeNull();
     expect(screen.getByText('소유주#00021')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '소유주 20건 더 보기' }));
+    fireEvent.click(pages.getByRole('button', { name: '다음' }));
     await flush();
     expect(screen.getByText('소유주#00045')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '소유주 20건 더 보기' })).toBeNull();
+    expect(pages.getByText('3 / 3 페이지')).toBeTruthy();
+    fireEvent.click(pages.getByRole('button', { name: '이전' }));
+    fireEvent.click(pages.getByRole('button', { name: '이전' }));
+    await flush();
 
     fireEvent.change(screen.getByRole('searchbox', { name: '소유주 검색' }), { target: { value: '#0001' } });
     await act(async () => { vi.advanceTimersByTime(300); });

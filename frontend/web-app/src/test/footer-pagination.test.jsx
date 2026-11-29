@@ -35,8 +35,10 @@ it('shows adjacent controls with a live page label and keeps focus on refresh', 
   const pagination = page => <FooterPagination compact label="보관함 페이지 이동" page={page} pageCount={4} onPageChange={onPageChange} />;
   const { rerender } = render(pagination(0));
   const footer = within(screen.getByRole('navigation', { name: '보관함 페이지 이동' }));
-  const previous = footer.getByRole('button', { name: '이전으로 가기' });
-  const next = footer.getByRole('button', { name: '다음으로 가기' });
+  // 글자 버튼은 글자 그대로가 이름이다(툴팁 없음).
+  const previous = footer.getByRole('button', { name: '이전' });
+  const next = footer.getByRole('button', { name: '다음' });
+  expect(next).not.toHaveAttribute('title');
   expect(footer.getAllByRole('button')).toHaveLength(2);
   expect(previous).toBeDisabled();
   next.focus();
