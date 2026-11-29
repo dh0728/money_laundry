@@ -401,7 +401,7 @@ function CaseReviewActions({ overview }) {
         initialTarget={episodeAction === 'bundle' ? initialTarget : ''}
         onRelationRequest={episodeAction === 'bundle' ? onRelationRequest : undefined}
         onClose={saved => saved ? overview.refreshEpisode() : setEpisodeAction(null)} />}
-      <CaseJudgment actor={user} row={row} startReview={overview.startReview} save={overview.saveJudgment}
+      <CaseJudgment key={row.code} actor={user} row={row} startReview={overview.startReview} save={overview.saveJudgment}
         onSavedClose={overview.onJudgmentClose} onReport={overview.onJudgmentReport}
         nextCase={nextReviewCase(reportData?.cases, row.code)} onOpenNext={overview.onJudgmentNext} onOpenList={overview.onJudgmentList} />
     </ScreenActions>
