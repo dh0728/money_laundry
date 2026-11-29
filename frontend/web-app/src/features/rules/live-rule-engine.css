@@ -302,7 +302,6 @@ button.rule-connector:hover { background: color-mix(in srgb, var(--rule-match-fi
 .rule-backtest-history > :is(h2, p) { margin: 0 }
 .rule-backtest-cases { display: grid; gap: var(--aml-space-8) }
 .rule-backtest-cases > p { margin: 0 }
-.rule-backtest-more { justify-self: start }
 
 /* 좁아지면 체크리스트를 아래로 내리고, 더 좁아지면 전부 한 줄씩 쌓는다 */
 @media (max-width: 1180px) {

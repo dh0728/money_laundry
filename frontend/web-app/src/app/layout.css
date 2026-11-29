@@ -728,6 +728,7 @@ html:has(dialog:modal, #sidebar:not([hidden]), #inbox:not([hidden])) {
 #search-results ul { list-style: none; margin: 0; padding: 0 }
 #search-results li { border-bottom: var(--aml-stroke-divider) solid var(--glass-edge) }
 #search-results li[data-search-more] { border-bottom: 0 }
+.notification-cases-pages:not(:empty) { margin-block-start: var(--aml-space-8) }
 .notification-more-note { color: var(--muted-text, var(--muted-foreground)) }
 .search-more-note { margin: 0; padding: var(--aml-space-8); color: var(--muted-text, var(--muted-foreground)) }
 .list-item-enter { animation: list-item-enter var(--aml-duration-feedback-transition) ease-out }
