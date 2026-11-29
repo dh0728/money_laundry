@@ -739,6 +739,18 @@ html:has(dialog:modal, #sidebar:not([hidden]), #inbox:not([hidden])) {
   .list-item-enter { animation: none }
 }
 .search-result { width: 100%; padding-inline: var(--aml-space-8); font-weight: var(--aml-type-body-weight) }
+.search-result-match {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--aml-space-4);
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted-text, var(--muted-foreground));
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.search-result-match-label { font-weight: var(--aml-type-body-strong-weight) }
 
 .screen-navigation {
   flex-wrap: wrap;

@@ -51,6 +51,7 @@ import { getModelRiskThresholds, loadLiveModelRiskThresholds } from '../features
 import { restoreWorkTabCodes, setWorkTabCodes } from './work-tab-state.js';
 import { startSessionKeepalive } from './session-keepalive.js';
 import { changedCaseCount, startLiveRefresh } from './live-refresh.js';
+import { setListMemoryKey } from './list-memory.js';
 import { benchmarkLedgerPath, dashboardRoute, initialDetail, isBenchmarkTransactionCode, isLedgerScreen, ledgerTableScreen, loginRoute, previewUrl, readPreviewRoute, validWorkCode } from './preview-route.js';
 import { appMotionPreference, appReducedMotion, systemReducedMotion } from '@/hooks/use-reduced-motion';
 
@@ -257,6 +258,33 @@ function tabCodes(group) {
   return serviceMode ? liveCodes(group.prefix) : dashboardRecordCodes(group);
 }
 
+// Recent: 열어 보기만 한 거래 · Alert · Episode를 최근 본 순서로 10건까지 둔다(검수 체크리스트 22번).
+// 아래 묶음(Transactions · Alert · Episode)에는 '+'로 고정한 것과 조사를 시작한 것만 남는다.
+const recentLimit = 10;
+const initialRecentTabs = (Array.isArray(storedWorkTabs?.recent) ? storedWorkTabs.recent : [])
+  .filter(code => validWorkCode(code) && !initialWorkTabs.includes(code)
+    && (serviceMode || benchmarkLedgerRoute || !isBenchmarkTransactionCode(code)))
+  .slice(0, recentLimit);
+
+function RecentTab(code) {
+  return BoxHTML(
+    Button(TextHTML(code, '', 'code'), { variant: 'work-tab-open', attributes: `data-work-code="${code}"` }) +
+    IconButton(Icon('add', 'icon-compact'), `${code} 고정`, `data-add-work-tab data-work-code="${code}"`, '', '') +
+    IconButton(Icon('close', 'icon-compact'), `${code} 닫기`, 'data-close-tab', '', ''),
+    'class="work-tab work-tab--recent"',
+  );
+}
+
+function RecentGroup() {
+  const header = BoxHTML(
+    Button(Icon('chevron', 'icon-compact') + 'Recent', {
+      variant: 'group-toggle', attributes: 'aria-expanded="true" aria-controls="group-R"',
+    }),
+    'class="group-row"',
+  );
+  return BoxHTML(header + BoxHTML(initialRecentTabs.map(RecentTab).join(''), 'id="group-R" class="group-content"'), '', 'section');
+}
+
 function TabGroup(group) {
   const { name, prefix } = group;
   const tabs = initialWorkTabs.filter(code => code.startsWith(`${prefix}-`)).map(WorkTab);
@@ -293,7 +321,7 @@ function Footer() {
 }
 
 function NavigationSidebar() {
-  const workTabs = ScrollArea(BoxHTML(tabGroups.map(TabGroup).join(''), 'class="work-tabs" aria-label="작업 탭"', 'nav'));
+  const workTabs = ScrollArea(BoxHTML(RecentGroup() + tabGroups.map(TabGroup).join(''), 'class="work-tabs" aria-label="작업 탭"', 'nav'));
   return Sidebar(Divider() + workTabs, 'id="sidebar" aria-label="사이드바" hidden inert');
 }
 
@@ -647,6 +675,8 @@ let dashboardDate;
 const institutionDashboardCache = new WeakMap();
 const institutionDashboardFreshMs = 60_000;
 let caseListPage = { key: '', page: 0 };
+let caseListScroll = { key: '', y: 0, scrolled: [] };
+const caseListScreen = path => /^add-tab\/(alerts|episodes)(?:-|\/|$)/.test(path ?? '');
 let navigationFrame;
 let headerPath;
 let headerCode;
@@ -835,7 +865,7 @@ function showBenchmarkWorkspace(path, code, navigationMode, params) {
       () => Promise.all([loadBenchmarkDataset(), import('../features/investigation/ibm-ledger.jsx')]),
       ([dataset, { mountBenchmarkLedger }]) => {
         if (code) {
-          const entry = addWorkTab(code);
+          const entry = noteRecentWork(code);
           entry?.tab.setAttribute('aria-current', 'page');
         }
         benchmarkLedgerView = mountBenchmarkLedger(host, {
@@ -957,6 +987,14 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
   if (!serviceMode && !benchmarkLedgerRoute && isBenchmarkTransactionCode(code)) code = '';
   const sameCode = activeWorkCode === code;
   const previousPath = activePath;
+  // Alert · Episode 목록을 떠날 때 보던 스크롤 위치를 목록 · 조건별로 기억한다(검수 체크리스트 19번).
+  if (caseListScreen(previousPath)) {
+    // 카드 보기는 상태 보드 안쪽이, 표는 표 영역이 스크롤된다. 스크롤된 영역을 class 이름으로 기억한다.
+    const scrolled = [...byId('workspace').querySelectorAll('*')]
+      .filter(node => node.scrollTop > 0 && typeof node.className === 'string' && node.className.trim())
+      .map(node => ({ className: node.className, top: node.scrollTop }));
+    caseListScroll = { key: `${previousPath}?${queryControls.params(previousPath)}`, y: window.scrollY, scrolled };
+  }
   activeWorkCode = code;
   const path = !override && code.startsWith('T-') && previousPath === ledgerTableScreen ? previousPath : selectedPath;
   showWorkspaceNavigation(path, code);
@@ -998,7 +1036,7 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
   const isPersonalDashboard = path === 'dashboard/mine';
   const isReport = path?.startsWith('report/');
   const isCaseDetail = /^(alert|episode)\//.test(path ?? '');
-  const isCaseList = /^add-tab\/(alerts|episodes)(?:-|\/|$)/.test(path ?? '');
+  const isCaseList = caseListScreen(path);
   const groups = isDashboard || isReport || isCaseDetail || path?.startsWith('add-tab/')
     ? Object.fromEntries(tabGroups.map(group => [group.prefix, tabCodes(group)])) : undefined;
   if (isDashboard || isReport || isCaseDetail || isCaseList) dashboardSource ??= caseSource(groups);
@@ -1027,6 +1065,7 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
     onPageChange: page => { caseListPage = { key: caseListKey, page }; },
     paginationHost: byId('footer-pagination'),
   } : {};
+  setListMemoryKey(caseListKey);
   unmountWorkspace();
   const selectedCase = isCaseDetail ? dashboardSource.cases.find(row => row.code === code) : undefined;
   const relatedTransactions = selectedCase?.related;
@@ -1056,7 +1095,12 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
     saveEpisode: options => {
       if (serviceMode) {
         return changeLiveEpisode(options).then(result => result.ok
-          ? loadLiveSource().then(() => { dashboardSource = caseSource(groups); return result; }) : result);
+          ? loadLiveSource().then(() => {
+            dashboardSource = caseSource(groups);
+            // 만들거나 Alert를 넣은 Episode는 조사 중인 업무라 Episode 묶음에 고정한다.
+            if (result.code) addWorkTab(result.code);
+            return result;
+          }) : result);
       }
       const result = changePreviewEpisode({ ...options, cases: dashboardSource.cases, user: currentPreviewUser() });
       if (result.ok) dashboardSource = dashboardFixtures(groups);
@@ -1114,10 +1158,12 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
           // 받아 둔 응답에 착수를 반영해 바로 [판정]으로 바꾼다. 착수는 그 사건의 상태만 바꾸므로 board 를 다시 받지 않는다.
           // 서버 쪽 최신 값은 주기적인 다시 받기(live-refresh.js)가 맞춘다.
           markLiveReviewStarted(current.caseId);
+          addWorkTab(target);
           show();
         });
       }
       if (!startPreviewReview(current, currentPreviewUser())) return;
+      addWorkTab(target);
       dashboardSource = caseSource(groups);
       mountedWorkflows.updateCase(dashboardSource.cases.find(item => item.code === target), dashboardSource);
     },
@@ -1130,12 +1176,16 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
           // 받아 둔 board 에 판정을 반영한다. 서버 쪽 최신 값은 주기적인 다시 받기(live-refresh.js)가 맞춘다.
           markLiveJudged(row, result.judgment);
           dashboardSource = caseSource(groups);
+          unpinWorkTab(target);
           return result;
         });
       }
       const actor = currentPreviewUser();
       const result = savePreviewJudgment(row, verdict, details, reasonCategory, actor?.username ?? '', actor);
-      if (result.ok) dashboardSource = caseSource(groups);
+      if (result.ok) {
+        dashboardSource = caseSource(groups);
+        unpinWorkTab(target);
+      }
       return result;
     },
     onJudgmentClose: () => {
@@ -1212,35 +1262,111 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
     if (isRuleId(selectedRule)) urlParams.set('rule', selectedRule);
     updateWorkspaceAddress(path, code, navigationMode, urlParams);
   }
+  if (isCaseList && caseListScroll.key === caseListKey && (caseListScroll.y > 0 || caseListScroll.scrolled.length)) {
+    restoreCaseListScroll(path, caseListScroll);
+  }
 }
 
-const readWorkTabCodes = () => Array.from(document.querySelectorAll('.work-tabs [data-work-code]'), tab => tab.dataset.workCode);
+// 목록은 나중에 불러와 그려지므로, 그 높이가 될 때까지(최대 약 2초) 기다렸다가 보던 위치로 돌아간다.
+// 그 사이 다른 화면으로 가거나 직접 스크롤하면 그만둔다.
+function restoreCaseListScroll(path, { y, scrolled }) {
+  const started = performance.now();
+  let userScrolled = false;
+  const stop = () => { userScrolled = true; };
+  window.addEventListener('wheel', stop, { once: true, passive: true });
+  window.addEventListener('touchmove', stop, { once: true, passive: true });
+  window.addEventListener('keydown', stop, { once: true });
+  const cleanup = () => {
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchmove', stop);
+    window.removeEventListener('keydown', stop);
+  };
+  const workspace = byId('workspace');
+  const targets = () => scrolled.map(({ className, top }) => ({
+    node: [...workspace.getElementsByClassName(className.trim().split(/\s+/).join(' '))].find(item => item.className === className),
+    top,
+  }));
+  const step = () => {
+    if (userScrolled || activePath !== path) return cleanup();
+    const inner = targets();
+    const reachable = document.documentElement.scrollHeight - window.innerHeight >= y &&
+      inner.every(({ node, top }) => node && node.scrollHeight - node.clientHeight >= top);
+    if (reachable || performance.now() - started > 2000) {
+      window.scrollTo(0, y);
+      for (const { node, top } of inner) if (node) node.scrollTop = top;
+      return cleanup();
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// 고정 탭(아래 묶음)만 '고정됨'으로 친다. Recent 탭은 따로 읽는다.
+const readWorkTabCodes = () => Array.from(document.querySelectorAll('.work-tabs .group-content:not(#group-R) [data-work-code]'),
+  tab => tab.dataset.workCode);
+const readRecentCodes = () => Array.from(document.querySelectorAll('#group-R .work-tab-open[data-work-code]'),
+  tab => tab.dataset.workCode);
 persistWorkTabs();
 
 function persistWorkTabs() {
   const codes = readWorkTabCodes();
   setWorkTabCodes(codes);
   try {
-    sessionStorage.setItem(workTabsStorageKey, JSON.stringify({ version: 3, codes }));
+    sessionStorage.setItem(workTabsStorageKey, JSON.stringify({ version: 3, codes, recent: readRecentCodes() }));
   } catch {
     // Work tabs still function without storage.
   }
 }
 
+const allowedWorkTab = code => validWorkCode(code) && !(!serviceMode && isBenchmarkTransactionCode(code) && (!benchmarkLedgerRoute ||
+  !benchmarkDataset?.records.some(record => record.code === code)));
+const recentTabOf = code => byId('group-R')?.querySelector(`.work-tab-open[data-work-code="${code}"]`)?.closest('.work-tab');
+
+// 고정: Transactions · Alert · Episode 묶음에 넣고 Recent에서는 뺀다.
 function addWorkTab(code, prepend = false) {
-  if (!validWorkCode(code)) return;
-  if (!serviceMode && isBenchmarkTransactionCode(code) && (!benchmarkLedgerRoute ||
-    !benchmarkDataset?.records.some(record => record.code === code))) return;
+  if (!allowedWorkTab(code)) return;
   const group = byId(`group-${code[0]}`);
   if (!group) return;
   const selector = `[data-work-code="${code}"]`;
   const existing = group.querySelector(selector);
+  const recent = recentTabOf(code);
   if (!existing) {
     const tab = HTMLNode(WorkTab(code));
     group.insertBefore(tab, prepend ? group.firstChild : null);
-    persistWorkTabs();
   }
-  return { group, tab: existing ?? group.querySelector(selector), added: !existing };
+  recent?.remove();
+  if (!existing || recent) persistWorkTabs();
+  const tab = existing ?? group.querySelector(selector);
+  if (code === activeWorkCode) tab.setAttribute('aria-current', 'page');
+  return { group, tab, added: !existing };
+}
+
+// 열어 보기만 한 건은 Recent 맨 위로 올린다. 이미 고정한 건은 그대로 둔다.
+function noteRecentWork(code) {
+  if (!allowedWorkTab(code)) return;
+  const pinned = byId(`group-${code[0]}`)?.querySelector(`[data-work-code="${code}"]`);
+  if (pinned) return { tab: pinned };
+  // 내가 조사 중인(내 담당 · 처리 중) Alert · Episode는 열기만 해도 고정 묶음에 둔다.
+  const row = code.startsWith('T-') ? undefined
+    : ((serviceMode ? liveSource().cases : dashboardSource?.cases) ?? []).find(item => item.code === code);
+  if (row?.assigned && row.open && row.status === '처리 중') return addWorkTab(code);
+  const group = byId('group-R');
+  if (!group) return;
+  const previous = recentTabOf(code);
+  const tab = previous ?? HTMLNode(RecentTab(code));
+  if (group.firstElementChild !== tab) group.prepend(tab);
+  while (group.children.length > recentLimit) group.lastElementChild.remove();
+  persistWorkTabs();
+  return { tab: tab.querySelector('[data-work-code]') };
+}
+
+// 판정을 마친 Alert · Episode는 고정을 풀고 Recent 맨 위로 옮긴다.
+function unpinWorkTab(code) {
+  const pinned = byId(`group-${code[0]}`)?.querySelector(`[data-work-code="${code}"]`)?.closest('.work-tab');
+  if (!pinned) return;
+  pinned.remove();
+  const entry = noteRecentWork(code);
+  if (code === activeWorkCode) entry?.tab.setAttribute('aria-current', 'page');
 }
 
 function addWorkTabFromCard(button, code) {
@@ -1308,7 +1434,7 @@ function addWorkTabFromCard(button, code) {
 }
 
 function openWorkCode(code, moveFocus = true) {
-  addWorkTab(code);
+  noteRecentWork(code);
   showWorkspace(code[0], code);
   if (moveFocus) byId('workspace').querySelector('h1')?.focus({ preventScroll: true });
 }
@@ -1367,22 +1493,57 @@ document.addEventListener('click', event => {
 
 const searchDialog = byId('search-dialog');
 flushSync(() => createRoot(byId('search-field-host')).render(createElement(SearchField, {
-  id: 'search-query', label: '작업 코드 검색', placeholder: '작업 코드 검색', autoFocus: true,
+  id: 'search-query', label: '코드 계좌 소유주 검색', placeholder: '코드 계좌 소유주', autoFocus: true,
 }, createElement(DialogClose, { id: 'search-close', label: '검색 닫기' }))));
 const searchQuery = byId('search-query');
 const searchResults = byId('search-results');
 
-function SearchResult(code) {
-  return HTMLNode(BoxHTML(
+// match: 코드가 아닌 곳에서 맞았을 때 { label: '계좌'|'소유주'|'거래', value }. 이름은 서버 값이라 글자로만 넣는다.
+function SearchResult(code, match) {
+  const row = HTMLNode(BoxHTML(
     Button(TextHTML(code, '', 'code'), { variant: 'row search-result', attributes: `data-search-code="${code}"` }),
     'class="list-item-enter"', 'li',
   ));
+  row.dataset.searchMatch = match ? `${match.label}:${match.value}` : '';
+  if (match) {
+    const note = HTMLNode(TextHTML(TextHTML('', 'class="search-result-match-label"') +
+      TextHTML('', '', match.label === '소유주' ? 'span' : 'code'), 'class="search-result-match"'));
+    note.firstElementChild.textContent = match.label;
+    note.lastElementChild.textContent = match.value;
+    row.firstElementChild.append(note);
+  }
+  return row;
+}
+
+// 업무 코드 말고도 계좌 번호 · 소유주 이름 · 거래 코드로 그것이 든 Alert · Episode를 찾는다(검수 체크리스트 30번).
+function searchCaseEvidence(query, skip) {
+  if (!serviceMode || query.length < 2) return [];
+  const needle = query.toLowerCase();
+  const has = value => typeof value === 'string' && value.toLowerCase().includes(needle);
+  const found = [];
+  for (const row of liveSource().cases) {
+    if (skip.has(row.code)) continue;
+    // 숫자만 넣으면 거래 코드에도 걸리기 쉬워서 계좌 → 소유주 → 거래 순으로 맞춘 곳을 보여 준다.
+    const accounts = row.related.flatMap(record => [record.from?.code, record.to?.code]);
+    const owners = row.related.flatMap(record => [record.from?.owner, record.to?.owner]);
+    const account = accounts.find(has);
+    const owner = account ? undefined : owners.find(has);
+    const transaction = account || owner ? undefined : row.related.find(record => has(record.code))?.code;
+    const match = account ? { label: '계좌', value: account } : owner ? { label: '소유주', value: owner }
+      : transaction ? { label: '거래', value: transaction } : undefined;
+    if (match) found.push({ code: row.code, match });
+  }
+  return found;
 }
 
 function renderSearchResults() {
-  const query = searchQuery.value.trim().toUpperCase();
+  const raw = searchQuery.value.trim();
+  const query = raw.toUpperCase();
   const codes = [...tabGroups.flatMap(tabCodes), ...(benchmarkDataset?.records ?? []).map(row => row.code)];
-  const matches = [...new Set(codes.filter(code => code.includes(query)))];
+  const codeMatches = [...new Set(codes.filter(code => code.includes(query)))];
+  const evidence = searchCaseEvidence(raw, new Set(codeMatches));
+  const matchOf = new Map(evidence.map(entry => [entry.code, entry.match]));
+  const matches = [...codeMatches, ...evidence.map(entry => entry.code)];
   const focused = searchResults.contains(document.activeElement) ? document.activeElement : null;
   if (matches.length) {
     let list = searchResults.querySelector('ul');
@@ -1394,9 +1555,15 @@ function renderSearchResults() {
     list.querySelector('[data-search-more]')?.remove();
     const existing = new Map([...list.children].map(row => [row.firstElementChild.dataset.searchCode, row]));
     const visibleCodes = new Set(visible);
-    for (const [code, row] of existing) if (!visibleCodes.has(code)) row.remove();
+    const matchKey = code => (matchOf.has(code) ? `${matchOf.get(code).label}:${matchOf.get(code).value}` : '');
+    for (const [code, row] of existing) {
+      if (!visibleCodes.has(code) || row.dataset.searchMatch !== matchKey(code)) {
+        row.remove();
+        existing.delete(code);
+      }
+    }
     visible.forEach((code, index) => {
-      const row = existing.get(code) ?? SearchResult(code);
+      const row = existing.get(code) ?? SearchResult(code, matchOf.get(code));
       const current = list.children[index];
       if (row !== current) list.insertBefore(row, current ?? null);
     });
@@ -1980,7 +2147,7 @@ function showLoadedRoute(route, params, navigationMode) {
     if (removed) persistWorkTabs();
     route = availableRoute(route);
   }
-  if (route.code) addWorkTab(route.code);
+  if (route.code) noteRecentWork(route.code);
   showWorkspace('', route.code, route.screen, navigationMode, params);
 }
 
