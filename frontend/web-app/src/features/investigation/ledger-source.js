@@ -115,26 +115,37 @@ export function createServerLedgerSource(api = { fetchLedgerOwners, fetchLedgerA
 }
 
 /**
- * 한 목록을 20건씩 이어 붙여 보여 준다. 조건(key)이 바뀌면 처음부터 다시 조회하고,
- * 이전 조건·이전 요청의 응답은 버린다(active=false). loadMore는 다음 page를 요청한다.
+ * 한 목록을 20건씩 보여 준다. loadMore는 다음 page를 이어 붙이고(카드 보기, 펼친 줄),
+ * showPage는 그 page 하나로 바꿔 끼운다(통합 테이블 맨 위 단계의 페이지 넘김).
+ * 조건(key)이 바뀌면 처음부터 다시 조회하고, 이전 조건·이전 요청의 응답은 버린다(active=false).
+ * start는 지금 들고 있는 첫 page 번호다. 이어 붙인 page는 start 다음부터 차례로 쌓인다.
  */
 export function useLedgerList(load, key) {
-  const [state, setState] = useState({ key, pages: [], status: 'loading' });
-  const [request, setRequest] = useState({ key, page: 0, attempt: 0 });
-  const current = request.key === key ? request : { key, page: 0, attempt: 0 };
+  const [state, setState] = useState({ key, pages: [], start: 0, status: 'loading' });
+  const [request, setRequest] = useState({ key, page: 0, attempt: 0, jump: false });
+  const current = request.key === key ? request : { key, page: 0, attempt: 0, jump: false };
   if (current !== request) setRequest(current);
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; });
   useEffect(() => {
     let active = true;
-    const { page } = current;
-    setState(previous => previous.key === key && page > 0
-      ? { ...previous, pages: previous.pages.slice(0, page), status: 'loading-more' }
-      : { key, pages: [], status: 'loading' });
+    const { page, jump } = current;
+    // 이어 붙이기면 앞 page들은 남기고, 처음이거나 바꿔 끼우기면 비우고 받는다.
+    const keep = previous => (previous.key === key && !jump && page > previous.start
+      ? previous.pages.slice(0, page - previous.start) : null);
+    // 페이지를 넘기는 동안에는 지금 페이지를 그대로 두어 표와 넘김 버튼이 깜빡이지 않게 한다.
+    setState(previous => {
+      const kept = keep(previous);
+      if (kept) return { ...previous, pages: kept, status: 'loading-more' };
+      if (jump && previous.key === key && previous.pages.length) return { ...previous, status: 'loading-more' };
+      return { key, pages: [], start: page, status: 'loading' };
+    });
     loadRef.current(page, () => active).then(
       data => {
-        if (active) setState(previous => ({ key, status: 'success',
-          pages: [...(previous.key === key ? previous.pages.slice(0, page) : []), data] }));
+        if (active) setState(previous => {
+          const kept = keep(previous);
+          return { key, status: 'success', start: kept ? previous.start : page, pages: [...(kept ?? []), data] };
+        });
       },
       error => {
         if (!active || error?.name === 'AbortError') return;
@@ -143,18 +154,23 @@ export function useLedgerList(load, key) {
       },
     );
     return () => { active = false; };
-    // current는 key·page·attempt로만 결정된다.
-  }, [key, current.page, current.attempt]);
-  const own = state.key === key ? state : { pages: [], status: 'loading' };
+    // current는 key·page·attempt·jump로만 결정된다.
+  }, [key, current.page, current.attempt, current.jump]);
+  const own = state.key === key ? state : { pages: [], start: 0, status: 'loading' };
   const last = own.pages.at(-1);
+  const next = own.start + own.pages.length;
   return {
     status: own.status,
     message: own.message,
     items: own.pages.flatMap(page => page.content),
     total: last?.totalElements ?? 0,
     loaded: own.pages.length,
-    hasMore: Boolean(last) && own.pages.length < last.totalPages,
-    loadMore: () => setRequest({ key, page: own.pages.length, attempt: 0 }),
+    hasMore: Boolean(last) && next < last.totalPages,
+    loadMore: () => setRequest({ key, page: next, attempt: 0, jump: false }),
+    // 페이지 넘김: 지금 보이는 마지막 page를 '현재 페이지'로 본다.
+    page: Math.max(0, next - 1),
+    pageCount: last?.totalPages ?? 0,
+    showPage: page => setRequest({ key, page, attempt: 0, jump: true }),
     retry: () => setRequest({ ...current, attempt: current.attempt + 1 }),
   };
 }

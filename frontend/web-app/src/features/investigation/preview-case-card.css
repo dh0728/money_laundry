@@ -4,6 +4,20 @@
   min-width: 0;
   grid-template-rows: auto 1fr;
 }
+/* 연관 후보 카드: 줄 전체가 아니라 코드 글자만 누르면 열린다. */
+.card-header.card-header--code-link > .card-header-main {
+  flex: 0 1 auto;
+  margin-inline-end: auto;
+}
+.card-header.card-header--code-link > .card-header-main > code {
+  text-decoration-line: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: var(--aml-space-4);
+}
+@media (hover: hover) {
+  .card-header.card-header--code-link > .card-header-main:hover > code { text-decoration-color: currentColor }
+}
+.card-header.card-header--code-link > .card-header-main:focus-visible > code { text-decoration-color: currentColor }
 .preview-case-card-body {
   display: grid;
   align-content: start;

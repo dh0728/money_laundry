@@ -12,6 +12,7 @@ import { createSampleLedgerSource, createServerLedgerSource, useDebouncedValue, 
 import { CaseProgressBoard, PreviewCaseCard } from './preview-case-card';
 import { dashboardFixtures } from '../../mocks/dashboard-fixtures';
 import { ActionButton, WorkTabAddButton } from '../../components/primary-button';
+import { FooterPagination } from '../../components/footer-pagination';
 import AnimatedList from '../../components/react-bits/AnimatedList';
 import { BorderGlowEdge } from '../../components/react-bits/BorderGlow';
 import { TableBranchToggle, TableFieldLabel, TableRecordCell, WorkflowTable } from '../../components/workflow-table';
@@ -319,6 +320,13 @@ function LedgerMore({ label, list }) {
   </Box>;
 }
 
+/** 통합 테이블 맨 위 단계의 페이지 넘김. 20건씩 그 페이지로 바꿔 끼운다. */
+function LedgerPager({ label, list }) {
+  if (list.status === 'error' && list.items.length) return <LedgerMore label={label} list={list} />;
+  return <FooterPagination compact label={`${label} 페이지 이동`} page={list.page} pageCount={list.pageCount}
+    total={list.total} onPageChange={list.showPage} />;
+}
+
 function LedgerMoreRow({ label, list, level }) {
   if (!list.hasMore && list.status !== 'error') return null;
   return <TableRow level={level}>
@@ -357,7 +365,8 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
   const loadingRows = (list, level) => list.status === 'loading'
     && <DataTableSkeletonRows columnCount={ledgerColumns.length} rowCount={3} level={level} />;
 
-  function transactionRows(ownerName, accountLabel) {
+  // top: 통합 테이블의 맨 위 단계면 끝에 '더 보기' 줄 대신 아래 페이지 넘김을 쓴다.
+  function transactionRows(ownerName, accountLabel, top = false) {
     return <>
       {records.map(record => {
         const active = transaction?.id === record.id;
@@ -377,11 +386,11 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       })}
       {loadingRows(transactions, 3)}
       {emptyRow(transactions, '거래')}
-      <LedgerMoreRow label={accountLabel ? `${accountLabel} 거래` : '거래'} list={transactions} level={3} />
+      {!top && <LedgerMoreRow label={accountLabel ? `${accountLabel} 거래` : '거래'} list={transactions} level={3} />}
     </>;
   }
 
-  function accountRows(ownerName) {
+  function accountRows(ownerName, top = false) {
     return <>
       {withOpenBranch(accounts.items, account, 'account').map(item => {
         const open = account?.id === item.id;
@@ -397,7 +406,7 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       })}
       {loadingRows(accounts, 2)}
       {emptyRow(accounts, '계좌')}
-      <LedgerMoreRow label={ownerName ? `${ownerName} 계좌` : '계좌'} list={accounts} level={2} />
+      {!top && <LedgerMoreRow label={ownerName ? `${ownerName} 계좌` : '계좌'} list={accounts} level={2} />}
     </>;
   }
 
@@ -423,8 +432,8 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       <TableColumns widths={ledgerColumns.map(([key, , width]) => ({ key, width: `${width}%` }))} />
       <LedgerColumns columns={ledgerColumns} />
       <TableBody aria-busy={loadingBranch || undefined}>
-      {transactionResults && transactionRows()}
-      {accountResults && accountRows()}
+      {transactionResults && transactionRows(undefined, undefined, true)}
+      {accountResults && accountRows(undefined, true)}
       {!transactionResults && !accountResults && withOpenBranch(owners.items, owner, 'owner').map(row => <React.Fragment key={row.id}>
         <TableRow level={1}>
           <TableRowHead scope="rowgroup"><TableBranchToggle label={`${row.name}의 계좌`} expanded={ownerOpen(row)}
@@ -435,9 +444,9 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       </React.Fragment>)}
         {!transactionResults && !accountResults && emptyRow(owners, '소유주')}
         {!transactionResults && !accountResults && loadingRows(owners, 1)}
-        {!transactionResults && !accountResults && <LedgerMoreRow label="소유주" list={owners} level={1} />}
       </TableBody>
     </WorkflowTable>
+    <LedgerPager list={resultList} label={transactionResults ? '거래' : accountResults ? '계좌' : '소유주'} />
     <LedgerListStatus list={resultList} empty="" />
     {loadingBranch && resultList.status !== 'loading' &&
       <Text className="visually-hidden" role="status">연결된 원장 항목 불러오는 중…</Text>}

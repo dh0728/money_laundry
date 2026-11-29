@@ -357,6 +357,8 @@ function AlertEpisodeActions({ overview }) {
   return <ScreenActions host={overview.actionsHost}>
     <PrimaryButton tone="brand" aria-haspopup="dialog" onClick={() => setInitialCodes(savedTableSelection('alerts'))}>Episode로 묶기</PrimaryButton>
     {initialCodes && <PreviewEpisodeDialog cases={overview.reportData.cases} save={overview.saveEpisode} initialCodes={initialCodes}
+      onRelationRequest={user?.role === 'STAFF' && overview.openRelationRequest
+        ? (reason, onSent, codes) => overview.openRelationRequest({ codes, reason, onSent }) : undefined}
       onClose={saved => saved ? overview.refreshEpisode() : setInitialCodes(null)} />}
   </ScreenActions>;
 }
@@ -377,10 +379,11 @@ function CaseReviewActions({ overview }) {
   const transferAlerts = row.kind === 'Alert' ? [row, ...comparedAlerts] : comparedAlerts;
   const bundleReady = comparedEpisodes.length <= 1 && transferAlerts.every(canTransferAlert)
     && transferAlerts.length >= (initialTarget || row.kind === 'Episode' ? 1 : 2);
-  const canBundle = canManageEpisodes && row.open && (row.kind === 'Alert' ? canTransferAlert(row) || compared.length > 0 : row.assigned);
+  // 묶을 수 없는 Alert(다른 담당자 등)에서도 창을 열어 연결을 확인하고 관리자에게 요청할 수 있다.
+  const canBundle = canManageEpisodes && row.open && (row.kind === 'Alert' || row.assigned);
   const bundleLabel = `${row.kind === 'Episode' ? 'Alert 편입' : 'Episode로 묶기'}${compared.length ? ` ${compared.length}건` : ''}`;
-  const onRelationRequest = user?.role === 'STAFF' && overview.openRelationRequest && compared.length
-    ? (reason, onSent) => overview.openRelationRequest({ codes: compared.map(item => item.code), reason, onSent })
+  const onRelationRequest = user?.role === 'STAFF' && overview.openRelationRequest
+    ? (reason, onSent, codes) => overview.openRelationRequest({ codes: codes ?? compared.map(item => item.code), reason, onSent })
     : undefined;
   return <>
     {overview.bundleNoticeHost && createPortal(
@@ -401,7 +404,7 @@ function CaseReviewActions({ overview }) {
         initialTarget={episodeAction === 'bundle' ? initialTarget : ''}
         onRelationRequest={episodeAction === 'bundle' ? onRelationRequest : undefined}
         onClose={saved => saved ? overview.refreshEpisode() : setEpisodeAction(null)} />}
-      <CaseJudgment actor={user} row={row} startReview={overview.startReview} save={overview.saveJudgment}
+      <CaseJudgment key={row.code} actor={user} row={row} startReview={overview.startReview} save={overview.saveJudgment}
         onSavedClose={overview.onJudgmentClose} onReport={overview.onJudgmentReport}
         nextCase={nextReviewCase(reportData?.cases, row.code)} onOpenNext={overview.onJudgmentNext} onOpenList={overview.onJudgmentList} />
     </ScreenActions>

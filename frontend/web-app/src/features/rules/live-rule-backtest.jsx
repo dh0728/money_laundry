@@ -6,6 +6,7 @@ import { FormDropdown, FormDropdownItem } from '../../components/form-dropdown';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '@/components/ui/table';
 import { ActionButton, PrimaryButton } from '../../components/primary-button';
 import { Panel } from '../../components/panel';
+import { FooterPagination } from '../../components/footer-pagination';
 import { Progress } from '../../components/progress';
 import { activateRecordCard } from '../../components/record-card';
 import { ScreenActions } from '../../components/screen-actions';
@@ -204,7 +205,11 @@ function Scope({ run, noun, noAlert }) {
 function Cases({ run, catalog, side, order, templateKey, noun, registerTableTools }) {
   const measuredOf = item => measuredText(item.measured, catalog, side, order, templateKey);
   const sorting = useTableSort(run.cases);
-  const [shown, setShown] = useState(CASE_PAGE);
+  // 20건씩 페이지로 넘긴다(더 보기로 이어 붙이던 것을 2026-11-30 바꿈).
+  const [page, setPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(run.cases.length / CASE_PAGE));
+  const shownPage = Math.min(page, pageCount - 1);
+  const pageRows = sorting.rows.slice(shownPage * CASE_PAGE, (shownPage + 1) * CASE_PAGE);
   const total = run.kpis.hits + (run.kpis.dropped ?? 0);
   useEffect(() => registerTableTools?.({
     panelDownload: false,
@@ -213,7 +218,7 @@ function Cases({ run, catalog, side, order, templateKey, noun, registerTableTool
         item.alertId ?? '', judgements[item.judgement] ?? '']))],
   }));
   return <Box as="section" className="rule-backtest-cases" aria-label="사례">
-    <WorkflowTable label="사례" summary={tableCount(Math.min(shown, run.cases.length), total, noun.unit)}>
+    <WorkflowTable label="사례" summary={tableCount(pageRows.length, total, noun.unit)}>
       <TableHeader><TableRow>
         <SortableTableHead sorting={sorting} column="account" value={subjectText}>{noun.name === '거래' ? '대상 거래' : '대상 계좌'}</SortableTableHead>
         <SortableTableHead sorting={sorting} column="status" value={item => caseStates[item.state].label}>구분</SortableTableHead>
@@ -222,7 +227,7 @@ function Cases({ run, catalog, side, order, templateKey, noun, registerTableTool
         <SortableTableHead sorting={sorting} column="Alert" value={item => item.alertId ?? 0}>연결 Alert</SortableTableHead>
         <SortableTableHead sorting={sorting} column="verdict" value={item => judgements[item.judgement] ?? ''}>사람 판정</SortableTableHead>
       </TableRow></TableHeader>
-      <TableBody>{sorting.rows.slice(0, shown).map(item => <TableRow key={`${item.subjectType}-${item.subject}`}>
+      <TableBody>{pageRows.map(item => <TableRow key={`${item.subjectType}-${item.subject}`}>
         <TableRowHead><Text as="code">{subjectText(item)}</Text></TableRowHead>
         <TableCell><StatusTag preset={caseStates[item.state].preset}>{caseStates[item.state].label}</StatusTag></TableCell>
         <TableCell>{count(item.txCount)}건</TableCell>
@@ -233,8 +238,8 @@ function Cases({ run, catalog, side, order, templateKey, noun, registerTableTool
         {!run.cases.length && <TableRow><TableCell colSpan={6}>이 기간에 걸린 {noun.name}{noun.name === '거래' ? '가' : '이'} 없습니다.</TableCell></TableRow>}
       </TableBody>
     </WorkflowTable>
-    {shown < run.cases.length && <ActionButton className="rule-backtest-more" shape="pill" surface="floating"
-      onClick={() => setShown(value => value + CASE_PAGE)}>더 보기 ({count(run.cases.length - shown)}{noun.unit} 남음)</ActionButton>}
+    <FooterPagination compact label="사례 페이지 이동" page={shownPage} pageCount={pageCount} total={run.cases.length}
+      onPageChange={setPage} />
     {run.cases.length < total
       && <Text className="workflow-rule-note">서버는 새로 걸린 {noun.name}, 빠진 {noun.name}, 근거 거래가 많은 {noun.name} 순으로 {count(run.cases.length)}{noun.unit}까지만 보냅니다.</Text>}
   </Box>;

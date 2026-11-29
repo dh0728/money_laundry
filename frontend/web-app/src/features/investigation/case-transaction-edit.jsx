@@ -41,13 +41,18 @@ export function CaseTransactionEdit({ row, selected = [], destinations = [], can
     if (hasSelection) enableBackdropDismissal(dialog.current);
   }, [hasSelection]);
 
+  // 닫았다 다시 열어도 고른 방식과 쓰던 사유는 남긴다. 적용하거나 선택을 해제할 때만 비운다(검수 체크리스트 25번).
   function open() {
+    setError('');
+    dialog.current.showModal();
+    title.current.focus();
+  }
+
+  function reset() {
     setOperation('');
     setDestination('');
     setReason('');
     setError('');
-    dialog.current.showModal();
-    title.current.focus();
   }
 
   function close() {
@@ -56,6 +61,7 @@ export function CaseTransactionEdit({ row, selected = [], destinations = [], can
 
   function clear() {
     close();
+    reset();
     onClear();
   }
 
@@ -64,7 +70,10 @@ export function CaseTransactionEdit({ row, selected = [], destinations = [], can
     setError('');
     const failed = '변경을 적용하지 못했습니다. 선택한 항목을 확인해 주세요.';
     const finish = result => {
-      if (result.ok) close();
+      if (result.ok) {
+        close();
+        reset();
+      }
       else setError(result.error ?? failed);
     };
     try {

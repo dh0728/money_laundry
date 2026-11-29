@@ -46,6 +46,8 @@
   .overview-top > :is(:first-child, :nth-child(3)) { grid-row: 1 }
   .overview-top > :is(:nth-child(2), :nth-child(4)) { grid-row: 2 }
   .overview-top > .overview-side > :last-child { flex: 1 }
+  /* 위 오른쪽 아래 칸(룰 적중)은 옆 '거래 시각별 모델 점수' 높이에 맞추고, 넘치는 내용은 칸 안에서 스크롤한다. */
+  .overview-top > :nth-child(4) { contain: size; overflow-y: auto }
   .overview-top > :is([data-overview-panel="flow"], [data-overview-panel="detection"]) {
     display: flex;
     flex-direction: column;

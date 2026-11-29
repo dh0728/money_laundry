@@ -590,14 +590,15 @@ function AlertOverview({ panels, evidence, summary }) {
         {summary}
         <AccountsOverviewTile panel={byId.get('accounts')} accounts={accounts} ownerCount={ownerCount} />
       </Stack>
-      <OverviewTile panel={byId.get('past')} />
+      {/* 룰 적중은 위 오른쪽 칸, 과거 판단은 아래 줄 끝 칸. 칸 크기는 자리가 정하고 내용만 바꾼다(사용자 요청 2026-11-29). */}
+      <OverviewTile panel={byId.get('rules')} span={byId.get('past').span} />
     </Box>
     <Box className="overview-tiles">
       <Box data-overview-panel="transactions" data-overview-span="12">{byId.get('transactions').visualContent}</Box>
       <OverviewTile panel={byId.get('composition')} />
       <OverviewTile panel={byId.get('judgment')} />
       <OverviewTile panel={byId.get('history')} />
-      <OverviewTile panel={byId.get('rules')} span={3} />
+      <OverviewTile panel={byId.get('past')} span={3} />
     </Box>
   </>;
 }

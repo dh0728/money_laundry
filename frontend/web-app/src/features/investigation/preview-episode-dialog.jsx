@@ -64,22 +64,18 @@ function CodeChip({ code, slot, note }) {
     {note && <Text as="span">{note}</Text>}</Text>;
 }
 
-function CandidateTable({ rows, picked, slots, onChange, query, onQuery, total, onlyLinked, onOnlyLinked, canFilter }) {
+// 묶을 수 없는 Alert도 체크할 수 있다. 그래프로 연결을 확인하고 관리자에게 요청을 보낼 수 있게 한다.
+function CandidateTable({ rows, picked, slots, onChange, query, onQuery, total, onlyLinked, onOnlyLinked, canFilter, noLinked }) {
   const filtered = query.trim() ? rows.filter(row => [row.code, row.pattern]
     .some(value => String(value ?? '').toLowerCase().includes(query.trim().toLowerCase()))) : rows;
   const sorting = useTableSort(filtered);
-  const blocked = useMemo(() => new Set(rows.filter(row => row.blockReason).map(row => row.code)), [rows]);
-  const selection = {
-    ...useTableSelection(sorting.rows, undefined, undefined, {
-      selected: picked, change: (keys, checked) => onChange(keys.filter(code => !blocked.has(code)), checked),
-    }),
-    rowDisabled: code => blocked.has(code),
-  };
+  const selection = useTableSelection(sorting.rows, undefined, undefined, { selected: picked, change: onChange });
   return <>
     <Box className="episode-bundle-search">
       <SearchField variant="compact" label="ID 또는 패턴 검색" placeholder="ID, 패턴" value={query}
         onChange={event => onQuery(event.target.value)} />
       {canFilter && <QueryCheck label="연결된 것만" checked={onlyLinked} onChange={onOnlyLinked} />}
+      {noLinked && <StatusTag preset="neutral">연결 없음, 전체 표시</StatusTag>}
     </Box>
     <WorkflowTable label="묶을 Alert" summary={tableCount(filtered.length, total, '건', picked.size)} fill
       tableClassName="preview-case-table" selection={selection} compact tools={false}>
@@ -130,12 +126,15 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
     [mode, row]);
   const pool = useMemo(() => cases.filter(item => item.kind === 'Alert' && item.code !== row?.code
     && (mode === 'unlink' ? row.linkedAlertCodes?.includes(item.code) : true)), [cases, mode, row]);
-  // 미리 고른 업무 중 묶을 수 없는 Alert와 그 이유. 지금 보는 Alert도 포함한다.
-  const blocked = mode === 'unlink' ? [] : [...new Set([base?.code, ...initialCodes].filter(Boolean))]
+  // 후보에는 묶을 수 없는 Alert도 모두 보이고 체크할 수 있다. 연결 해제는 그 Episode의 Alert만 고른다.
+  const [pickedCodes, setPickedCodes] = useState(() => initialCodes.filter(code => mode === 'unlink'
+    ? byCode.get(code) && movable(byCode.get(code)) : byCode.get(code)?.kind === 'Alert'));
+  // 고른 업무 중 묶을 수 없는 Alert와 그 이유. 지금 보는 Alert도 포함한다. 있으면 저장 대신 요청을 보낸다.
+  const blocked = mode === 'unlink' ? [] : [...new Set([base?.code, ...pickedCodes].filter(Boolean))]
     .map(code => byCode.get(code)).filter(item => item?.kind === 'Alert' && transferBlockReason(item))
     .map(item => ({ code: item.code, reason: transferBlockReason(item) }));
-  const baseBlocked = blocked.some(item => item.code === base?.code);
-  const [pickedCodes, setPickedCodes] = useState(() => initialCodes.filter(code => byCode.get(code) && movable(byCode.get(code))));
+  const blockedCodes = new Set(blocked.map(item => item.code));
+  const baseBlocked = blockedCodes.has(base?.code);
   const [onlyLinked, setOnlyLinked] = useState(true);
   const linkIndex = useMemo(() => bundleLinkIndex(cases), [cases]);
   const picked = useMemo(() => new Set(pickedCodes), [pickedCodes]);
@@ -149,19 +148,22 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
   const [result, setResult] = useState('');
   const [error, setError] = useState('');
   const [requestSent, setRequestSent] = useState(false);
-  const selected = base && !baseBlocked ? [base.code, ...pickedCodes] : pickedCodes;
+  const movablePicks = pickedCodes.filter(code => !blockedCodes.has(code));
+  const selected = base && !baseBlocked ? [base.code, ...movablePicks] : movablePicks;
   const creating = mode !== 'unlink' && method === 'new';
   const targetEpisode = mode === 'unlink' || creating ? undefined : episodes.find(item => item.code === target);
   const needsCompanion = creating && selected.length < 2;
   const newEpisodeCode = creating && !needsCompanion ? nextPreviewEpisodeCode(cases, selected[0]) : '';
-  const valid = Boolean(!baseBlocked && reason.trim() && selected.length && (mode === 'unlink' || newEpisodeCode || targetEpisode));
+  const valid = Boolean(!blocked.length && reason.trim() && selected.length && (mode === 'unlink' || newEpisodeCode || targetEpisode));
   const dissolves = mode === 'unlink' && previewEpisodeWillDissolve(row, selected.length);
   const label = mode === 'unlink' ? 'Alert 연결 해제' : mode === 'episode' ? 'Alert 편입' : 'Episode로 묶기';
   const fixture = currentPreviewUser()?.source === 'fixture';
   const showRequest = onRelationRequest && !requestSent && !result
     && (blocked.some(item => item.reason === '다른 담당자') || Boolean(targetEpisode && !targetEpisode.assigned));
-  // 그래프에는 편입할 기존 Episode, 지금 보는 Alert, 고른 Alert 순으로 넣는다.
-  const graphRows = [targetEpisode, base && !baseBlocked ? base : undefined, ...pickedCodes.map(code => byCode.get(code))].filter(Boolean);
+  // 요청에는 묶을 Alert 전부(내 것과 다른 담당자 것)를 담는다.
+  const requestCodes = [...new Set([...selected, ...blocked.filter(item => item.reason === '다른 담당자').map(item => item.code)])];
+  // 그래프에는 편입할 기존 Episode, 지금 보는 Alert, 고른 Alert 순으로 넣는다. 묶을 수 없는 것도 넣어 연결을 확인하게 한다.
+  const graphRows = [targetEpisode, base, ...pickedCodes.map(code => byCode.get(code))].filter(Boolean);
   const slots = useGroupSlots(graphRows.map(item => item.code));
   const groups = graphRows.map(item => {
     const slot = slots.get(item.code) ?? 0;
@@ -170,18 +172,23 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
   const connection = bundleConnection(graphRows);
   // 후보 표: 지표는 지금 고른 묶음 전체와 비교한다. 고른 행은 맨 위, 나머지는 연결이 강한 순.
   const referenceKey = graphRows.map(item => item.code).join(' ');
-  const candidateRows = useMemo(() => {
+  // 후보는 비지 않는다. '연결된 것만'에 걸리는 게 없으면 안내 태그와 함께 전부 보여 준다.
+  const { candidateRows, noLinked } = useMemo(() => {
     const measure = bundleLinkMetrics(linkIndex, referenceKey ? referenceKey.split(' ').map(code => byCode.get(code)) : []);
     const hasReference = Boolean(referenceKey);
-    return pool.flatMap(item => {
+    const all = pool.map(item => {
       const isPicked = pickedCodes.includes(item.code);
       const link = isPicked ? null : measure(item);
-      const linked = Boolean(link && link.hops !== null);
-      const canMove = movable(item);
-      const show = isPicked || (canMove ? !onlyLinked || !hasReference || linked || mode === 'unlink' : linked);
-      return show ? [{ ...item, link, blockReason: canMove ? '' : transferBlockReason(item) }] : [];
-    }).sort((left, right) => pickedCodes.includes(right.code) - pickedCodes.includes(left.code)
-      || compareBundleLinks(left, right));
+      return { ...item, link, isPicked, linked: Boolean(link && link.hops !== null),
+        blockReason: mode === 'unlink' || movable(item) ? '' : transferBlockReason(item) };
+    });
+    const filtering = mode !== 'unlink' && onlyLinked && hasReference;
+    const linkedCount = all.filter(item => !item.isPicked && item.linked).length;
+    const shown = filtering && linkedCount ? all.filter(item => item.isPicked || item.linked) : all;
+    shown.sort((left, right) => right.isPicked - left.isPicked || right.linked - left.linked
+      || (left.linked && right.linked ? compareBundleLinks(left, right) : 0)
+      || Boolean(left.blockReason) - Boolean(right.blockReason) || compareBundleLinks(left, right));
+    return { candidateRows: shown, noLinked: filtering && !linkedCount };
   }, [linkIndex, referenceKey, byCode, pool, pickedCodes, onlyLinked, mode, movable]);
   const movableTotal = pool.filter(movable).length;
 
@@ -213,7 +220,7 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
     onClose={() => onClose(Boolean(result))} onSubmit={submit}
     actions={(!result || mode !== 'unlink') && <>
       {showRequest && <ActionButton shape="pill" surface="floating"
-        onClick={() => onRelationRequest(reason.trim().slice(0, 2000), () => setRequestSent(true))}>관리자에게 요청 보내기</ActionButton>}
+        onClick={() => onRelationRequest(reason.trim().slice(0, 2000), () => setRequestSent(true), requestCodes)}>관리자에게 요청 보내기</ActionButton>}
       {confirmed && !result && <ActionButton shape="pill" surface="floating"
         onClick={() => { setConfirmed(false); setError(''); }}>내용 수정</ActionButton>}
       {!result && <PrimaryButton type="submit" tone="brand" disabled={!valid}>{confirmed ? label : '내용 확인'}</PrimaryButton>}
@@ -252,12 +259,13 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
         <Box className="episode-bundle-candidates">
           <CandidateTable rows={candidateRows} picked={picked} slots={slots} onChange={changePicks} query={query}
             onQuery={setQuery} total={candidateRows.length} onlyLinked={onlyLinked} onOnlyLinked={setOnlyLinked}
-            canFilter={mode !== 'unlink' && graphRows.length > 0} />
+            canFilter={mode !== 'unlink' && graphRows.length > 0} noLinked={noLinked} />
         </Box>
         <Box className="episode-bundle-chips" aria-label="고른 Alert">
           <CountTag label={mode === 'unlink' ? '해제' : '선택'} count={selected.length} />
-          {base && !baseBlocked && <CodeChip code={base.code} slot={slots.get(base.code)} note="기준" />}
-          {pickedCodes.map(code => <CodeChip key={code} code={code} slot={slots.get(code)} />)}
+          {base && <CodeChip code={base.code} slot={slots.get(base.code)} note="기준" />}
+          {pickedCodes.map(code => <CodeChip key={code} code={code} slot={slots.get(code)}
+            note={blocked.find(item => item.code === code)?.reason} />)}
           {mode !== 'unlink' && <CountTag label="묶을 수 있는 Alert" count={movableTotal} />}
         </Box>
         <Box as="label" className="case-judgment-field">변경 사유

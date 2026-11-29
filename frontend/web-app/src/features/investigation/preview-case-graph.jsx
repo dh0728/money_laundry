@@ -660,7 +660,7 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
       {compared.length > 0 && <Text className="preview-graph-scope-label" role="status">그래프에서 {compared.length}건 비교 중</Text>}
       {visibleCandidates.length ? <Box as="ul">{visibleCandidates.map(({ record, sharedTransactions, sharedAccounts }) =>
         <Box as="li" className="list-item-enter" key={record.code}>
-          <PreviewCaseCard row={record} sharedEvidence={{ transactions: sharedTransactions, accounts: sharedAccounts }}
+          <PreviewCaseCard row={record} opensRecord={false} sharedEvidence={{ transactions: sharedTransactions, accounts: sharedAccounts }}
             drag={{ onDragStart: event => dragCandidate(event, record.code), onDragEnd: () => setDraggingCase(false) }}
             selection={{ label: `${record.code} 그래프에서 비교`,
             checked: candidateIds.has(record.code), onChange: checked => updateCandidate(record, checked) }} />

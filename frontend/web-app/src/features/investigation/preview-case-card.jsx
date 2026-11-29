@@ -12,6 +12,7 @@ import { Box, Heading, Text } from '../../components/layout-primitives';
 import { caseCsvDownloadEntry } from '../../components/query-controls';
 import { SectionDownloadHeading } from '../../components/section-download';
 import { caseAssigneeLabel } from './case-assignee';
+import { listMemoryKey, rememberedListLimits, rememberListLimits } from '../../app/list-memory.js';
 
 const amount = new Intl.NumberFormat('ko-KR');
 const formatDate = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -57,7 +58,14 @@ export function CaseProgressLanes({ renderLane, notice, className = '' }) {
 
 export function CaseProgressBoard({ rows, reduced, theme, orderRows, showAssignee = true, plainCount = false,
   pageSize, statusByCode, className }) {
-  const [limits, setLimits] = React.useState({});
+  // 같은 목록 · 같은 조건으로 돌아오면 펼쳐 둔 수를 이어서 보여 준다(검수 체크리스트 19번).
+  const [memoryKey] = React.useState(listMemoryKey);
+  const [limits, setLimitState] = React.useState(() => rememberedListLimits(memoryKey) ?? {});
+  const setLimits = update => setLimitState(previous => {
+    const next = update(previous);
+    rememberListLimits(memoryKey, next);
+    return next;
+  });
   const isEmpty = rows.length === 0;
   return <CaseProgressLanes
     className={className}
@@ -96,7 +104,7 @@ export function EpisodeAlertSummary({ codes, complete = Boolean(codes) }) {
 }
 
 export function PreviewCaseCard({ row, selectedTransaction, className = '', selection, showAdd = true, sharedEvidence, drag,
-  showReviewStatus = true, showAssignee = true, onAction }) {
+  showReviewStatus = true, showAssignee = true, onAction, opensRecord = true }) {
   const { code, kind, score, status, pattern, elapsed, open, related } = row;
   const isEpisode = kind === 'Episode';
   const transaction = selectedTransaction ?? related[0];
@@ -110,8 +118,10 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
     .map(([currency, value]) => `${amount.format(value)} ${currency}`);
   const verdict = row.verdict;
   return <RecordCard className={`case-glow preview-case-card ${className}`} label={code}
-    selected={selection?.checked} verdict={verdict} drag={drag} opensRecord>
-    <CardHeader code={code} selection={selection} showAdd={showAdd} draggableCard={Boolean(drag)} onAction={onAction} />
+    selected={selection?.checked} verdict={verdict} drag={drag} opensRecord={opensRecord}>
+    {/* opensRecord가 false면 카드는 눌러도 열리지 않고 코드 글자만 링크처럼 연다. */}
+    <CardHeader code={code} selection={selection} showAdd={showAdd} draggableCard={Boolean(drag)} onAction={onAction}
+      className={opensRecord ? '' : 'card-header--code-link'} />
     <Box className="preview-case-card-body">
       <Box className="semantic-tag-group">
         <VerdictTag verdict={verdict} />

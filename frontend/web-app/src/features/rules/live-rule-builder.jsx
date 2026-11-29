@@ -14,7 +14,8 @@ import {
   conditionCount, definitionFromTemplate, formatValue, isGroup, parseValue, removeFilterItem, removeWhereItem, sameDefinition, sideOf,
   sidedText, templateOf, toggleWhereOperator, windowLabel, windowOptions,
 } from './rule-definition';
-import { codeToRuleId, loadRuleCatalog, openRuleInList, problemText } from './live-rule-store';
+import { DialogFrame } from '../../components/dialog-parts';
+import { codeToRuleId, loadRuleCatalog, openRuleInList, openRulePage, problemText } from './live-rule-store';
 import { Box, Heading, Text } from '@/components/layout-primitives';
 import './live-rule-engine.css';
 
@@ -321,6 +322,23 @@ function Checklist({ check, checking, failure }) {
   </Panel>;
 }
 
+/** 고친 내용이 있을 때 '취소'를 누르면 나갈지 묻는다(검수 체크리스트 40번). */
+function LeaveConfirm({ onStay, onLeave }) {
+  const dialog = useRef(null);
+  const titleId = useId();
+  useEffect(() => { dialog.current.showModal(); }, []);
+  return <DialogFrame ref={dialog} className="rule-review-dialog" title="작성 취소" titleId={titleId}
+    onClose={onStay}
+    actions={<>
+      <ActionButton shape="pill" surface="floating" onClick={() => dialog.current.close()}>계속 작성</ActionButton>
+      <PrimaryButton tone="negative" onClick={onLeave}>나가기</PrimaryButton>
+    </>}>
+    <Box className="case-judgment-body">
+      <Text>저장하지 않은 내용은 사라집니다.</Text>
+    </Box>
+  </DialogFrame>;
+}
+
 /** 주소의 ?rule=RULE-003 에서 이어서 작성할 룰 번호를 읽는다. */
 const ruleFromAddress = () => codeToRuleId(new URLSearchParams(window.location.search).get('rule'));
 
@@ -340,6 +358,9 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState('');
   const [notice, setNotice] = useState('');
+  // 이 화면에서 이름이나 조건을 고쳤는가. 새 룰은 템플릿 기본값만으로는 고친 것으로 치지 않는다.
+  const [touched, setTouched] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const formId = useId();
   const sequence = useRef(0);
 
@@ -393,6 +414,15 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
     return () => window.clearTimeout(timer);
   }, [definition, templateKey, saved?.ruleId]);
 
+  const unsaved = touched && !saving && (!saved || saved.name !== name.trim() || !sameDefinition(saved.definition, definition));
+  // 고친 내용이 있으면 탭을 닫거나 새로고침할 때 브라우저가 묻는다.
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const warn = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
+
   if (loadFailure) return <Panel className="rule-load-failure">
     <Heading>룰 만들기를 열 수 없습니다.</Heading>
     <Text role="alert">{loadFailure}</Text>
@@ -407,8 +437,11 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
 
   const change = update => {
     setDrafts(current => ({ ...current, [templateKey]: update(current[templateKey]) }));
+    setTouched(true);
     setFailure('');
   };
+  const leavePath = saved ? `/rules?rule=${encodeURIComponent(saved.code)}` : '/rules';
+  const cancel = () => (unsaved ? setLeaving(true) : openRulePage(leavePath));
   const pick = key => {
     if (saved || key === templateKey) return;
     setDrafts(current => (current[key] ? current : { ...current, [key]: definitionFromTemplate(templateOf(catalog, key)) }));
@@ -451,7 +484,7 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
       <Box as="form" id={formId} aria-label="룰 작성" className="rule-draft-form" onSubmit={save} noValidate>
         <Box as="label">룰 이름
           <Input name="name" aria-label="룰 이름" value={name} maxLength={catalog.limits.nameLength} placeholder="예: 분산 송금 감시"
-            onChange={event => { setName(event.target.value); setFailure(''); }} />
+            onChange={event => { setName(event.target.value); setTouched(true); setFailure(''); }} />
         </Box>
         <TemplateFacts template={template} />
         <IfThenBlock catalog={catalog} template={template} definition={definition} change={change} />
@@ -465,7 +498,9 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
       </Box>
     </Panel>
     <Checklist check={check} checking={checking} failure={checkFailure} />
+    {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); setTouched(false); openRulePage(leavePath); }} />}
     <ScreenActions host={actionsHost} stackOnNarrow>
+      <ActionButton shape="pill" surface="floating" onClick={cancel}>취소</ActionButton>
       <PrimaryButton tone="brand" aria-controls={formId} disabled={!canSave} title={nameProblem || undefined}
         onHold={() => void save()}>초안 저장</PrimaryButton>
     </ScreenActions>

@@ -91,11 +91,10 @@ export function CaseJudgment({ row, actor, startReview, save, onSavedClose, onRe
     focusTitle();
   }
 
+  // Esc · 바깥 클릭 · 닫기 버튼으로 닫아도 고른 처리 방식과 쓰던 사유는 남긴다(검수 체크리스트 25번).
+  // 다시 열면 확인 단계가 아니라 입력 단계에서 이어 쓴다. 저장하면 이 창은 결과를 보여 주고 닫힐 때 화면을 옮긴다.
   function close() {
     if (result) return onSavedClose();
-    setVerdict('');
-    setReasonCategory('');
-    setRationale('');
     setConfirm(false);
     setError('');
   }
