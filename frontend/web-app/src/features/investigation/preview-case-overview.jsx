@@ -16,7 +16,7 @@ import { AISummaryPanel } from '../../components/ai-summary-panel';
 import { SectionDownloadHeading } from '../../components/section-download';
 import { csvDownloadEntry } from '../../components/query-controls';
 import { OverviewScoreChart, overviewScorePoints } from './overview-score-chart';
-import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, VerdictTag,
+import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, StatusTag, VerdictTag,
   reviewStatusLabel, verdictLabels } from '../../components/semantic-tags';
 import { TransactionEvidenceTable } from './preview-case-table';
 import { useCaseEvidenceSelection } from './case-evidence-selection';
@@ -26,7 +26,7 @@ import { modelRiskLabels } from '../settings/model-risk-settings';
 import { CaseRuleHits } from '../rules/case-rule-hits';
 import { caseAssigneeLabel } from './case-assignee';
 import './preview-case-overview.css';
-import { Box, Heading, Stack, Text } from '../../components/layout-primitives';
+import { Box, Heading, Stack, Text, TextParts } from '../../components/layout-primitives';
 import { dataSeriesColors, transactionTotalColor } from '@/components/charts/charts/chart-context';
 
 const number = new Intl.NumberFormat('ko-KR');
@@ -47,13 +47,20 @@ function EvidencePeriod({ records }) {
   return <>{time(start)}{start !== end && <> ~ {time(end)}</>} KST</>;
 }
 
-function CaseIdentity({ row }) {
+// 상단 줄: 판정·상태 태그 뒤에 판단 수치(최고 모델 점수, 근거 거래 수, 통화별 합계, 처리 기한)를 붙인다.
+function CaseIdentity({ row, evidence }) {
+  const { records, lead } = evidence;
   return <Box className="semantic-tag-group">
     <VerdictTag verdict={row.verdict} />
     {row.open && <CaseAgeTag days={row.elapsed} />}
     <ReviewStatusTag status={row.status} />
     <PatternTag>{row.pattern}</PatternTag>
     <CaseActorTag>{reviewAssignee(row)}</CaseActorTag>
+    {lead && <ModelScoreTag score={lead.score} />}
+    {records.length > 0 && <CountTag label="거래" count={records.length} />}
+    {connectedTotals(records).map(({ currency, total }) =>
+      <StatusTag key={currency} preset="neutral">{number.format(total)} {currency}</StatusTag>)}
+    {row.reviewDueOn && <StatusTag preset="neutral">기한 {row.reviewDueOn}</StatusTag>}
   </Box>;
 }
 
@@ -64,7 +71,7 @@ function EvidenceBars({ label, points, unit, reduced, summary }) {
     barRadius: readChartNumber('--overview-evidence-bar-radius', 2),
   }));
   if (points.length < 2) return null;
-  const labelPoint = ({ label: period, value }) => `${period} · ${number.format(value)}${unit}`;
+  const labelPoint = ({ label: period, value }) => `${period}, ${number.format(value)}${unit}`;
   return <Box as="figure" className="overview-evidence-bars" aria-label={label}>
     <Box as="figcaption">{label}</Box>
     <BarSparkline data={points} dataKey="value" height={layout.height}
@@ -101,7 +108,7 @@ function CurrencyValues({ flows, field }) {
     {parts.map(flow => {
       const ratio = field === 'ratio';
       const value = ratio ? decimal.format(flow.ratio) : number.format(flow[field]);
-      const unit = ratio ? `% · ${flow.currency}` : flow.currency;
+      const unit = ratio ? (parts.length > 1 ? `% ${flow.currency}` : '%') : flow.currency;
       return <Text as="span" key={flow.currency}>{value}{ratio ? '' : ' '}{unit}</Text>;
     })}
   </Text>;
@@ -122,12 +129,12 @@ function FlowSummary({ evidence, compact = false }) {
       ? <Text className="overview-flow-total">연결 거래 금액 <CurrencyValues flows={totals} field="total" /></Text>
       : <Text className="overview-note">연결된 거래가 없습니다.</Text>;
   }
-  const focusAccount = <><Text as="code">{focus.code}</Text> · {focus.owner}</>;
-  const inflowDetail = <>{inflows.length}건{inflows.length > 0 && ` · 첫 유입 ${inflows[0].timestamp.slice(11)}`}</>;
-  const outflowDetail = <>{outflows.length}건{outflows.length > 0 && ` · 마지막 유출 ${outflows.at(-1).timestamp.slice(11)}`}</>;
+  const focusAccount = <><Text as="code">{focus.code}</Text> ({focus.owner})</>;
+  const inflowDetail = <>{inflows.length}건{inflows.length > 0 && `, 첫 유입 ${inflows[0].timestamp.slice(11)}`}</>;
+  const outflowDetail = <>{outflows.length}건{outflows.length > 0 && `, 마지막 유출 ${outflows.at(-1).timestamp.slice(11)}`}</>;
   if (compact) return <>
-    <Text>관측 중심 계좌 {focusAccount} · 순유입 <CurrencyValues flows={flows} field="net" /></Text>
-    <Text className="overview-note">유입 {inflowDetail} · 유출 {outflowDetail}</Text>
+    <Text><TextParts items={[<>관측 중심 계좌 {focusAccount}</>, <>순유입 <CurrencyValues flows={flows} field="net" /></>]} /></Text>
+    <Text className="overview-note"><TextParts items={[<>유입 {inflowDetail}</>, <>유출 {outflowDetail}</>]} /></Text>
   </>;
   return <Box as="dl" className="overview-flow-summary" aria-label="관측 중심 계좌의 거래 흐름">
     <Box><Box as="dt">관측 유입</Box><Box as="dd"><CurrencyValues flows={flows} field="inflow" /></Box>
@@ -210,7 +217,7 @@ function FlowCharts({ evidence, reduced }) {
     }));
   return <Box className="overview-flow-charts">
     {amounts.map(({ currency, measures }) => <Box as="section" key={currency}>
-      <Heading level={3}>{currency}{!flows.length && ' · 송금 계좌별'}</Heading>
+      <Heading level={3}>{currency}{!flows.length && ' 송금 계좌별'}</Heading>
       <OverviewBars label={`${currency} 자금 흐름`} measures={measures}
         max={Math.max(...measures.map(measure => measure.value))} reduced={reduced}
         format={value => `${number.format(value)} ${currency}`} />
@@ -238,8 +245,8 @@ function ReviewTimeline({ records, row }) {
         <Box as="li" key={JSON.stringify([label, at, edit?.transactionCodes])} data-review={status}>
           <Text as="strong">{label}</Text><Text as="time" dateTime={at}>{kst.format(new Date(at))} KST</Text>
           {edit && <Box className="overview-note">
-            <Text>{edit.reviewer} · {edit.reason}</Text>
-            <Text>{edit.transactionCodes.join(' · ')}{edit.targetCode && <> · {edit.sourceCode} → {edit.targetCode}</>}</Text>
+            <Text><TextParts items={[edit.reviewer, edit.reason]} /></Text>
+            <Text><TextParts items={[edit.transactionCodes.join(', '), edit.targetCode && `${edit.sourceCode} → ${edit.targetCode}`]} /></Text>
           </Box>}
         </Box>)}
     </Box>
@@ -303,16 +310,17 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
   const flowChart = <FlowCharts evidence={evidence} reduced={reduced} />;
   const flowLink = records.length > 0 && <LinkTag href={`?${analysisQuery}`}>분석에서 자금 흐름 보기</LinkTag>;
   const flowDetails = <>
-    {records.length > 0 && <Text><EvidencePeriod records={records} /> · 근거 거래 {records.length}건 · 원통화 기준</Text>}
+    {records.length > 0 && <Text><TextParts items={[<EvidencePeriod records={records} />, `근거 거래 ${records.length}건`, '원통화 기준']} /></Text>}
     {flowLink}
   </>;
   const panels = {
     judgment: { title: '판단 요약', content: <>
       <Text className="semantic-tag-group">사람 판정 <VerdictTag verdict={row.verdict} /></Text>
-      {row.reviewDueOn && <Text>처리 기한 · <Text as="time" dateTime={row.reviewDueOn}>{row.reviewDueOn}</Text></Text>}
-      <Text>{focus ? <><Text as="code">{focus.code}</Text> · 근거 거래 {focus.transactions.size}건 · 유입 {inflows.length}건 · 유출 {outflows.length}건</>
-        : <>근거 거래 {records.length}건 · 계좌 {accounts.length}개</>}</Text>
-      {row.judgment && <Text className="overview-note">판정 사유 · {previewJudgmentReason(row.judgment)}</Text>}
+      {row.reviewDueOn && <Text>처리 기한 <Text as="time" dateTime={row.reviewDueOn}>{row.reviewDueOn}</Text></Text>}
+      <Text>{focus ? <TextParts items={[<Text as="code">{focus.code}</Text>, `근거 거래 ${focus.transactions.size}건`,
+        `유입 ${inflows.length}건`, `유출 ${outflows.length}건`]} />
+        : <TextParts items={[`근거 거래 ${records.length}건`, `계좌 ${accounts.length}개`]} />}</Text>
+      {row.judgment && <Text className="overview-note">{previewJudgmentReason(row.judgment)}</Text>}
       {records.length > 0 && <LinkTag href={`?${analysisQuery}`}>분석에서 자금 흐름 보기</LinkTag>}
     </> },
     accounts: { title: '핵심 계좌', compact: accounts.length > 0 ? <>
@@ -320,9 +328,9 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
         max={records.length} reduced={reduced} />
       <LinkTag href={`?${episode ? analysisQuery : accountsQuery}`}>전체 계좌 근거 보기</LinkTag>
     </> : <Text className="overview-note">연결된 거래가 없습니다.</Text>, content: <>
-      {focus && <Text>최다 참여 <Text as="strong"><Text as="code">{focus.code}</Text></Text> · {focus.transactions.size}/{records.length}건</Text>}
+      {focus && <Text>최다 참여 <Text as="strong"><Text as="code">{focus.code}</Text></Text> {focus.transactions.size}/{records.length}건</Text>}
       <Box as="ul" className="overview-fact-list">{accounts.map(({ code, owner, sent, received }) => <Box as="li" key={code}>
-        <Text as="code">{code}</Text><Text as="span">{owner}</Text><Text as="span" className="overview-note">송금 {sent} · 수취 {received}</Text>
+        <Text as="code">{code}</Text><Text as="span">{owner}</Text><TextParts className="overview-note" items={[`송금 ${sent}`, `수취 ${received}`]} />
       </Box>)}</Box>
     </> },
     past: { title: '과거 판단', count: prior.length || undefined, content: prior.length ? <>
@@ -333,17 +341,18 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
         <VerdictTag verdict={item.verdict} />
         {item.at && <Text as="time" dateTime={item.at}>{kst.format(new Date(item.at))} KST</Text>}
         {item.targets.map(target => <Text as="span" key={target.code} className="overview-shared-target">
-          <LinkTag code={target.code} /> · {target.sharedAccounts.join(', ')}
+          <LinkTag code={target.code} /> {target.sharedAccounts.join(', ')}
         </Text>)}
       </Box>)}</Box>
     </> : <Text className="overview-note">계좌를 공유하는 과거 판정이 없습니다.</Text> },
-    history: { title: episode ? '진행 · 최근 처리' : '처리 이력', content: <>
+    history: { title: episode ? '진행과 최근 처리' : '처리 이력', content: <>
       <Text className="semantic-tag-group"><ReviewStatusTag status={row.status} />
         <CaseActorTag>{reviewAssignee(row)}</CaseActorTag></Text>
-      {records.length > 0 && <Text>근거 거래 확인 · <EvidencePeriod records={records} /></Text>}
+      {records.length > 0 && <Text>근거 거래 확인 <EvidencePeriod records={records} /></Text>}
       {row.open && Number.isFinite(row.elapsed) && row.elapsed < 3 && <Text>{row.elapsed}일 경과</Text>}
       {row.judgment ? <>
-        <Text>판정자 {row.judgment.reviewer || '기록 없음'} · <Text as="time" dateTime={row.judgment.at}>{kst.format(new Date(row.judgment.at))} KST</Text></Text>
+        <Text><TextParts items={[`판정자 ${row.judgment.reviewer || '기록 없음'}`,
+          <Text as="time" dateTime={row.judgment.at}>{kst.format(new Date(row.judgment.at))} KST</Text>]} /></Text>
         <Text>{previewJudgmentReason(row.judgment)}</Text>
         <LinkTag href={`/report?selected=${row.judgment.id}`} code={row.judgment.id} />
       </> : !row.open && <Text className="overview-note">세부 변경 시각 없음</Text>}
@@ -364,7 +373,7 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
     </> },
     transactions: {
       title: episode ? '근거 거래' : '씨앗 거래',
-      details: <Text className="overview-note">{episode ? 'Episode에 연결된 고유 거래' : '씨앗 역할 미기록 · 근거 거래 전체를 표시'}</Text>,
+      details: <Text className="overview-note">{episode ? 'Episode에 연결된 고유 거래' : '근거 거래 전체'}</Text>,
       visualContent: <TransactionEvidenceTable title="근거 거래" transactions={records.toSorted((a, b) => (b.score ?? -1) - (a.score ?? -1))}
         showScore selectionControl={evidenceSelection} />,
     },
@@ -381,11 +390,11 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       {activeRules.length > 0 && <><Heading level={3}>현재 운영 중인 룰</Heading>
         <Box as="ul" className="overview-fact-list">{activeRules.map(rule => <Box as="li" key={rule.id}>
           <LinkTag href={`/rules?rule=${rule.id}`} code={rule.id} />
-          <Text as="strong">v{rule.version} · {rule.name}</Text><Text as="span" className="overview-shared-target">{rule.conditions}</Text>
+          <Text as="strong">v{rule.version} {rule.name}</Text><Text as="span" className="overview-shared-target">{rule.conditions}</Text>
         </Box>)}</Box></>}
     </> },
     composition: {
-      title: '구성 · 근거 거래',
+      title: '근거 거래 구성',
       count: records.length,
       compact: episode ? relationsChart : compositionChart,
       distribution: compositionChart,
@@ -540,13 +549,17 @@ function OverviewTile({ panel, span = panel.span, title = panel.title, children 
 function FlowOverviewTile({ panel, evidence }) {
   const { records, focus, flows, inflows, outflows } = evidence;
   return <OverviewTile panel={{ ...panel, overviewGraphic: panel.graphic }} title="자금 흐름">
-    {records.length > 0 && <Text tone="muted"><EvidencePeriod records={records} /> · 근거 거래 {records.length}건 · 원통화 기준</Text>}
-    {focus && <Text>관측 중심 계좌 <Text as="code">{focus.code}</Text> · {focus.owner}</Text>}
+    {records.length > 0 && <Text tone="muted"><TextParts items={[<EvidencePeriod records={records} />,
+      `근거 거래 ${records.length}건`, '원통화 기준']} /></Text>}
+    {focus && <Text>관측 중심 계좌 <Text as="code">{focus.code}</Text> ({focus.owner})</Text>}
     {panel.panelVisual}
     {flows.length > 0 && <Stack direction="row" wrap>
-      <Text as="span">유입 {inflows.length}건 · 유출 {outflows.length}건</Text>
+      <Text as="span">유입 {inflows.length}건</Text>
+      <Text as="span">유출 {outflows.length}건</Text>
       <Text as="span">순유입 <CurrencyValues flows={flows} field="net" /></Text>
-      {flows.some(item => item.ratio != null) && <Text as="span">경유 비율 <CurrencyValues flows={flows} field="ratio" /></Text>}
+      {flows.some(item => item.ratio != null) && <Text as="span"
+        title="유출 ÷ 유입">
+        유입 대비 유출 <CurrencyValues flows={flows} field="ratio" /></Text>}
     </Stack>}
     {panel.flowLink}
   </OverviewTile>;
@@ -561,7 +574,7 @@ function ScoreOverviewTile({ panel, lead }) {
 
 function AccountsOverviewTile({ panel, accounts, ownerCount }) {
   return <OverviewTile panel={panel}>
-    <Text tone="muted">계좌 {accounts.length}개 · 소유주 {ownerCount}명</Text>
+    <Text tone="muted"><TextParts items={[`계좌 ${accounts.length}개`, `소유주 ${ownerCount}명`]} /></Text>
     {panel.compact}
   </OverviewTile>;
 }
@@ -631,7 +644,7 @@ export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, h
   const window = episode ? 15 : 4;
   const incomingByCurrency = !episode && inflows.length > 0 ? Map.groupBy(inflows, record => record.currency) : null;
   const trendSeries = incomingByCurrency
-    ? [...incomingByCurrency].map(([currency, moves]) => ({ label: `4시간 단위 관측 유입 · ${currency}`,
+    ? [...incomingByCurrency].map(([currency, moves]) => ({ label: `4시간 단위 관측 유입 ${currency}`,
       points: transactionTimeBuckets(moves, 4, move => move.amount), unit: ` ${currency}` }))
     : [{ label: `${window}시간 단위 근거 거래 건수`, points: transactionTimeBuckets(records, window), unit: '건' }];
   const trends = trendSeries.filter(({ points }) => points.filter(point => point.value > 0).length >= 2);
@@ -644,20 +657,22 @@ export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, h
             <Sparkles className="icon" aria-hidden="true" /> AI 요약
           </SectionDownloadHeading>
           <Text as="strong" data-ai-summary={ai ? 'claude' : undefined}>{ai ? ai.headline
-            : focus ? <><Text as="code">{focus.code}</Text> · 근거 거래 {focus.transactions.size}건 집중</>
-            : records.length > 0 ? `계좌 ${accounts.length}개 · 근거 거래 ${records.length}건` : '연결된 거래 없음'}</Text>
+            : focus ? <><Text as="code">{focus.code}</Text>에 근거 거래 {focus.transactions.size}건 집중</>
+            : records.length > 0 ? `계좌 ${accounts.length}개, 근거 거래 ${records.length}건` : '연결된 거래 없음'}</Text>
           {trends.length > 0 && <Box className="overview-amount-charts">{trends.map(trend =>
             <EvidenceBars key={trend.label} {...trend} reduced={appearance.reduced} />)}</Box>}
           {ai ? <Box as="ul" className="overview-summary-facts">
             {ai.points.map(point => <Box as="li" key={point.text}>{point.text}</Box>)}
           </Box> : <Box as="ul" className="overview-summary-facts">
-            {focus && <Box as="li">중심 계좌 기준 유입 {inflows.length}건 · 유출 {outflows.length}건</Box>}
-            {representative && <Box as="li">{lead ? `최고 점수 거래 ${lead.score}점` : '첫 근거 거래'} · <LinkTag code={representative.code} />
-              {' · '}<Text as="code">{representative.from.code}</Text> → <Text as="code">{representative.to.code}</Text> · {amount(representative)}</Box>}
+            {focus && <Box as="li">중심 계좌 기준 유입 {inflows.length}건, 유출 {outflows.length}건</Box>}
+            {representative && <Box as="li"><TextParts items={[lead ? `최고 점수 거래 ${lead.score}점` : '첫 근거 거래',
+              <LinkTag code={representative.code} />,
+              <><Text as="code">{representative.from.code}</Text> → <Text as="code">{representative.to.code}</Text></>,
+              amount(representative)]} /></Box>}
           </Box>}
         </AISummaryPanel>;
   return <Box className="preview-case-overview" data-per-panel={perPanel}>
-    <CaseIdentity row={row} />
+    <CaseIdentity row={row} evidence={evidence} />
     {perPanel ? <PanelOverview panels={panels} initialPanel={initialPanel} paginationHost={paginationHost} />
       : episode ? <EpisodeOverview panels={panels} evidence={evidence} summary={summary} />
         : <AlertOverview panels={panels} evidence={evidence} summary={summary} />}

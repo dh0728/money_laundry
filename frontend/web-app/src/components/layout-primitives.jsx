@@ -31,6 +31,14 @@ export function Text({ as: Tag = 'p', tone, className, ...props }) {
   return <Tag {...props} className={toned} data-tone={tone} />;
 }
 
+/** 짧은 항목 여러 개를 가운뎃점 없이 간격으로 나눈다. 빈 항목(null·false·'')은 건너뛴다. @param {PrimitiveProps & { items: import('react').ReactNode[] }} props */
+export function TextParts({ items, className = '', ...props }) {
+  const shown = items.filter(item => item != null && item !== false && item !== '');
+  return <span {...props} className={`aml-text-parts ${className}`.trim()}>
+    {shown.map((item, index) => <span key={index}>{item}</span>)}
+  </span>;
+}
+
 export function LineBreak() {
   return <br />;
 }

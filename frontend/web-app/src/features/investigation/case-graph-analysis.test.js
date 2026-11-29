@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { act, fireEvent, renderHook, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCaseNetwork, contextOnly, graphRiskBand, graphTableSelection, graphVerdict, transactionRoleLabel,
   transactionRoleSummary, transactionsWithinHops } from './case-graph-scope';
 import { caseAccountLayout } from './case-pattern-layout';
@@ -25,6 +25,11 @@ const account = (code, owner = code) => ({ code, owner });
 const transfer = (code, from, to, score, verdict = 'unjudged') => ({ code, from, to, score, verdict });
 
 describe('case graph analysis', () => {
+  // 그래프 설정 패널은 1600px 이상 화면에서만 처음부터 펼친다. 이 묶음은 펼친 패널을 다루므로 넓은 화면으로 둔다.
+  const initialWidth = window.innerWidth;
+  beforeEach(() => { window.innerWidth = 1920; });
+  afterEach(() => { window.innerWidth = initialWidth; });
+
   it('gives the reference and seven compared Alerts their own colors, none of them a risk color', () => {
     const colors = [0, 1, 2, 3, 4, 5, 6, 7].map(caseGroupColor);
     expect(new Set(colors).size).toBe(8);
@@ -262,7 +267,7 @@ describe('case graph analysis', () => {
       expect(checkbox('A2')).not.toBeChecked();
       expect(clearSelection()).toBeNull();
 
-      const picker = graph.getByRole('combobox', { name: '계좌·연결 선택' });
+      const picker = graph.getByRole('combobox', { name: '계좌와 연결 선택' });
       fireEvent.keyDown(picker, { key: 'Enter' });
       fireEvent.click(within(document.body).getByRole('option', { name: 'A2' }));
       expect(node()).toHaveAttribute('aria-pressed', 'true');
@@ -365,9 +370,9 @@ describe('case graph analysis', () => {
       expect(rowOf(rows[1].code)).toHaveAttribute('data-review-role', 'context');
       expect(within(rowOf(rows[1].code)).getByText('주변 거래')).toBeInTheDocument();
       const legend = graph.getByRole('list', { name: '거래 구분' });
-      expect(legend).toHaveTextContent('판정 거래 · 이 Alert에서 판정하는 거래');
-      expect(legend).toHaveTextContent('주변 거래 · 흐린 점선');
-      expect(legend).toHaveTextContent('속이 빈 원 · 주변 거래에만 나오는 계좌');
+      expect(legend).toHaveTextContent('판정 거래');
+      expect(legend).toHaveTextContent('주변 거래');
+      expect(legend).toHaveTextContent('주변 거래 계좌');
       fireEvent.click(toggle);
       expect(node('C1')).not.toBeInTheDocument();
       expect(graph.queryByRole('columnheader', { name: /구분/ })).not.toBeInTheDocument();
@@ -411,7 +416,7 @@ describe('case graph analysis', () => {
       await act(async () => { cleanup = mountCaseGraph(host.children[0], { active, cases: [active] }); });
       const graph = within(host);
       expect(graph.getAllByRole('figure')).toHaveLength(1);
-      expect(graph.getByRole('figure', { name: '송금에서 수취로 · 계좌 2개 · 경로 1개' })).toHaveTextContent('띠 두께 · 거래 건수');
+      expect(graph.getByRole('figure', { name: '송금에서 수취로 · 계좌 2개 · 경로 1개' })).toHaveTextContent('띠 두께 = 거래 건수');
       expect(graph.getAllByRole('table')).toHaveLength(2);
       expect(graph.queryByRole('complementary', { name: '상세 내용' })).not.toBeInTheDocument();
     } finally {

@@ -72,7 +72,7 @@ function DashboardTodaySummary({ snapshot, dataSource, asOfDate }) {
   const items = [
     { title: '개별 미처리 Alert', value: count(openAlerts), detail: `${day} 생성 ${count(createdAlerts)}`,
       tone: openAlerts > 0 ? 'in-progress' : undefined, quiet: !openAlerts, chartValue: openAlerts, chartTotal: openWork },
-    { title: '장기 미처리', value: count(overdue3Days), detail: `3일 초과 · 7일 이상 ${count(overdue7Days)}`,
+    { title: '장기 미처리', value: count(overdue3Days), detail: `3일 초과, 7일 이상 ${count(overdue7Days)}`,
       tone: overdue3Days > 0 ? 'suspect' : undefined, quiet: !overdue3Days, chartValue: overdue3Days, chartTotal: openWork },
     { title: '진행 Episode', value: count(openEpisodes), tone: openEpisodes > 0 ? 'in-progress' : undefined, quiet: !openEpisodes,
       chartValue: openEpisodes, chartTotal: openWork },
@@ -166,7 +166,7 @@ function EvidenceRecord({ evidence, direction }) {
         <LinkTag code={transaction.code} />
       </Stack>
       <Text as="span">{[`${transaction.from.code} → ${transaction.to.code}`, transaction.timestamp.slice(5), amount]
-        .filter(Boolean).join(' · ')}</Text>
+        .filter(Boolean).join(', ')}</Text>
     </Stack>
   </Box>;
 }
@@ -197,7 +197,7 @@ function DashboardSummary({ trail, reduced, showContext }) {
       <Text as="figcaption" className="dashboard-trail-reason">
         공유 계좌 {trail.account}에서 수취 후 {timeBetweenTransactions(trail)} 만에
         {trail.returned ? ' 원 송금 계좌로 다시 송금' : ' 후속 송금'}
-        {trail.sameAmount ? ' · 같은 통화와 금액' : ''}
+        {trail.sameAmount ? ', 같은 통화와 금액' : ''}
       </Text>
       <AccountTrailGraph key={`${trail.received.transaction.code}/${trail.sent.transaction.code}`} comparison={trail.comparison} focus={trail.account}
         alwaysShowContext={showContext} showOmittedEvidence={!showContext} />
@@ -258,7 +258,7 @@ export function PreviewDashboard({ mine, data, appearance }) {
     : <DashboardBoardSkeleton showTitle={mine} />;
   const boardEntries = rows?.length ? [caseCsvDownloadEntry('업무 상태 보드', 'work-board', rows)] : [];
   return <Box className="preview-dashboard" data-mine={mine}>
-    {mine ? <PersonalDashboardOverview recommendation={summary}>
+    {mine ?<PersonalDashboardOverview recommendation={summary}>
       <PersonalInvestigation data={data} reduced={appearance.reduced} />
       <WorkHistoryPanel title="내 담당 변경 기록" entries={data.workHistory?.assignments} empty="담당자가 바뀐 기록이 없습니다."
         exportFile="assignment-history" exportColumns={['방향', '보낸 담당자', '받은 담당자']}
@@ -310,10 +310,10 @@ export function BenchmarkDashboard({ mine, dataset, range, appearance }) {
           [[from, to, totals.transactions, totals.labeled, totals.newAccounts, totals.newBanks, peak?.date, peak?.labeled]])] : []}>
           원본 거래 요약
         </SectionDownloadHeading>
-        <Text as="strong">{peak ? `${peak.date} · 세탁 라벨 ${count(peak.labeled)}`
+        <Text as="strong">{peak ? `${peak.date} 세탁 라벨 ${count(peak.labeled)}`
           : (totals.transactions ? '조회 기간에 세탁 라벨 거래가 없습니다.' : '조회 기간에 거래가 없습니다.')}</Text>
-        {peak && <Text>기간 내 최다 · 라벨 거래의 {peakShare}</Text>}
-        <Text className="dashboard-note">{dataset.source} · {period} · 원본 거래 일자 기준</Text>
+        {peak && <Text>기간 내 최다, 라벨 거래의 {peakShare}</Text>}
+        <Text className="dashboard-note">{dataset.source}, {period}, 원본 거래 일자 기준</Text>
         <Box className="dashboard-summary-links">
           <ActionButton className="dashboard-summary-link" as="a" href="/benchmark/ledger?view=table" shape="pill" surface="floating">
             거래 원장 열기 <ArrowUpRight className="icon icon-compact" aria-hidden="true" />

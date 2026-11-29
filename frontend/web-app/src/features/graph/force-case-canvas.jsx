@@ -92,7 +92,7 @@ export function readContextDesign() {
 function edgeRoleText(edge) {
   if (!edge.contextCodes?.size) return `${edge.codes.size}건`;
   return contextOnly(edge) ? `${transactionRoleLabels.context} ${edge.codes.size}건`
-    : `${edge.codes.size}건 · ${transactionRoleLabels.context} ${edge.contextCodes.size}건`;
+    : `${edge.codes.size}건, ${transactionRoleLabels.context} ${edge.contextCodes.size}건`;
 }
 
 function graphGeometry(coords, visible, groups, colors, selection, highlight, point, unit, showDetails, ownerView, zoom = unit,
@@ -104,7 +104,7 @@ function graphGeometry(coords, visible, groups, colors, selection, highlight, po
     const caseIds = caseMembership(groups, node.codes);
     const shared = caseIds.length > 1;
     const dimmed = highlight && !caseIds.includes(highlight);
-    const label = [node.id, ownerView && `계좌 ${node.accounts.size}개`, shared && caseIds.map(caseShortLabel).join('·')].filter(Boolean).join(' · ');
+    const label = [node.id, ownerView && `계좌 ${node.accounts.size}개`, shared && `(${caseIds.map(caseShortLabel).join(', ')})`].filter(Boolean).join(' ');
     const tone = dimmed ? colors.dimmed : colors[graphRiskBand(node.peakScore)];
     const hollow = contextOnly(node);
     return [{ id: node.id, ...point(position.x, position.y), r: renderedRadius(node, zoom) * unit, caseIds,

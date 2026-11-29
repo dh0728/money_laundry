@@ -1,41 +1,39 @@
-import React, { lazy, Suspense, useId, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Ban, TriangleAlert } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useId, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Ban, Check, TriangleAlert } from 'lucide-react';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '@/components/ui/table';
 import { DialogFrame } from '../../components/dialog-parts';
 import GlideSelect from '../../components/react-bits/GlideSelect';
-import { QueryRadio } from '../../components/query-controls';
+import { QueryCheck, QueryRadio } from '../../components/query-controls';
 import { SearchField } from '../../components/search-field';
 import { Callout } from '../../components/Callout';
 import { Textarea } from '../../components/ui/textarea';
 import { ActionButton, PrimaryButton } from '../../components/primary-button';
-import { CountTag, ModelScoreTag, PatternTag, StatusTag } from '../../components/semantic-tags';
+import { CountTag, StatusTag } from '../../components/semantic-tags';
 import { SortableTableHead, tableCount, useTableSelection, useTableSort, WorkflowTable } from '../../components/workflow-table';
 import { caseGroupColor, caseGroupShape, caseShapeClip } from '../graph/graph-case-groups';
 import { currentPreviewUser } from '../auth/preview-session-user';
 import { EpisodeAlertSummary } from './preview-case-card';
-import { sharedCaseEvidence } from './case-graph-scope';
-import { bundleConnection, canTransferAlert, nextPreviewEpisodeCode, previewEpisodeCompanions, previewEpisodeWillDissolve,
-  transferBlockCounts, transferBlockReason } from './preview-episode-transfer';
+import { bundleConnection, bundleLinkIndex, bundleLinkMetrics, canTransferAlert, compareBundleLinks, nextPreviewEpisodeCode,
+  previewEpisodeWillDissolve, transferBlockReason } from './preview-episode-transfer';
 import './episode-bundle-dialog.css';
 import { Box, Text } from '../../components/layout-primitives';
 
 const EpisodeBundleGraph = lazy(() => import('./episode-bundle-graph'));
 const number = new Intl.NumberFormat('ko-KR');
 const methodItems = [{ value: 'new', label: '새 Episode' }, { value: 'existing', label: '기존 Episode' }];
-const amounts = row => Object.entries(row.amountByCurrency ?? {});
-const baseColumns = [
+const amounts = values => Object.entries(values ?? {});
+const amountText = values => amounts(values).map(([currency, amount]) => `${number.format(amount)} ${currency}`);
+const linkColumns = [
   { name: 'ID', value: row => row.code },
-  { name: '패턴', value: row => row.pattern },
-  { name: '모델 점수', value: row => row.score },
-  { name: '거래 건수', value: row => row.related.length },
-  { name: '거래 금액', value: row => amounts(row)[0]?.[1] ?? null },
-  { name: '경과일', value: row => row.open ? row.elapsed : null },
+  { name: '공유 거래', value: row => row.link?.sharedTransactions ?? null },
+  { name: '공유 계좌', value: row => row.link?.sharedAccounts ?? null },
+  { name: '거리', value: row => row.link?.hops ?? null },
+  { name: '직접 송금', value: row => row.link?.flowCount ?? null },
+  { name: '같은 패턴', value: row => row.link ? Number(row.link.samePattern) : null },
 ];
-const sharedColumns = [
-  { name: '공유 거래', value: row => row.sharedTransactions },
-  { name: '공유 계좌', value: row => row.sharedAccounts },
-];
-
+// 행에 마우스를 올리면 보이는 Alert 자체 정보.
+const rowSummary = row => [row.pattern, Number.isFinite(row.score) && `모델 ${row.score}점`, `거래 ${row.related.length}건`,
+  ...amountText(row.amountByCurrency)].filter(Boolean).join('\n');
 // 업무마다 그래프 구분 칸(색·모양)을 준다. 빠진 업무의 칸은 비워 두었다가 다음에 고른 업무가 가장 앞의 빈 칸을 받는다.
 function useGroupSlots(codes) {
   const memory = useRef(new Map());
@@ -66,45 +64,55 @@ function CodeChip({ code, slot, note }) {
     {note && <Text as="span">{note}</Text>}</Text>;
 }
 
-function CandidateTable({ rows, shared, picked, slots, onChange, query, onQuery, total }) {
+function CandidateTable({ rows, picked, slots, onChange, query, onQuery, total, onlyLinked, onOnlyLinked, canFilter }) {
   const filtered = query.trim() ? rows.filter(row => [row.code, row.pattern]
     .some(value => String(value ?? '').toLowerCase().includes(query.trim().toLowerCase()))) : rows;
   const sorting = useTableSort(filtered);
-  const selection = useTableSelection(sorting.rows, undefined, undefined, { selected: picked, change: onChange });
-  const headings = shared ? [...baseColumns, ...sharedColumns] : baseColumns;
-  return <><SearchField variant="compact" label="ID 또는 패턴 검색" placeholder="ID, 패턴" value={query}
-    onChange={event => onQuery(event.target.value)} />
-  <WorkflowTable label="묶을 Alert" summary={tableCount(filtered.length, total, '건', picked.size)} fill
-    tableClassName="preview-case-table" selection={selection} compact tools={false}>
-    <TableHeader><TableRow>
-      <TableHead scope="col" aria-label="그래프 표식" />
-      {headings.map(({ name, value }) => <SortableTableHead key={name} sorting={sorting} column={name} value={value}>{name}</SortableTableHead>)}
-    </TableRow></TableHeader>
-    <TableBody>
-      {sorting.rows.map(row => {
-        const totals = amounts(row);
-        return <TableRow key={row.code} data-selected={picked.has(row.code) || undefined}>
-          <TableCell><GroupSwatch slot={picked.has(row.code) ? slots.get(row.code) : undefined} /></TableCell>
-          <TableRowHead><Text as="code">{row.code}</Text></TableRowHead>
-          <TableCell><PatternTag emphasis="solid">{row.pattern}</PatternTag></TableCell>
-          <TableCell><ModelScoreTag score={row.score} /></TableCell>
-          <TableCell numeric>{row.related.length}건</TableCell>
-          <TableCell numeric stacked>{totals.length
-            ? totals.map(([currency, amount]) => <Text as="span" key={currency}>{number.format(amount)} {currency}</Text>) : '미제공'}</TableCell>
-          <TableCell>{row.open ? `${row.elapsed}일` : '—'}</TableCell>
-          {shared && <>
-            <TableCell numeric>{row.sharedTransactions}건</TableCell>
-            <TableCell numeric>{row.sharedAccounts}개</TableCell>
-          </>}
-        </TableRow>;
-      })}
-      {!sorting.rows.length && <TableRow><TableCell colSpan={headings.length + 1}>
-        {rows.length ? '결과 없음' : '후보 없음'}
-      </TableCell></TableRow>}
-    </TableBody>
-  </WorkflowTable></>;
+  const blocked = useMemo(() => new Set(rows.filter(row => row.blockReason).map(row => row.code)), [rows]);
+  const selection = {
+    ...useTableSelection(sorting.rows, undefined, undefined, {
+      selected: picked, change: (keys, checked) => onChange(keys.filter(code => !blocked.has(code)), checked),
+    }),
+    rowDisabled: code => blocked.has(code),
+  };
+  return <>
+    <Box className="episode-bundle-search">
+      <SearchField variant="compact" label="ID 또는 패턴 검색" placeholder="ID, 패턴" value={query}
+        onChange={event => onQuery(event.target.value)} />
+      {canFilter && <QueryCheck label="연결된 것만" checked={onlyLinked} onChange={onOnlyLinked} />}
+    </Box>
+    <WorkflowTable label="묶을 Alert" summary={tableCount(filtered.length, total, '건', picked.size)} fill
+      tableClassName="preview-case-table" selection={selection} compact tools={false}>
+      <TableHeader><TableRow>
+        <TableHead scope="col" aria-label="그래프 표식" />
+        {linkColumns.map(({ name, value }) => <SortableTableHead key={name} sorting={sorting} column={name} value={value}>{name}</SortableTableHead>)}
+      </TableRow></TableHeader>
+      <TableBody>
+        {sorting.rows.map(row => {
+          const { link } = row;
+          return <TableRow key={row.code} data-selected={picked.has(row.code) || undefined}>
+            <TableCell><GroupSwatch slot={picked.has(row.code) ? slots.get(row.code) : undefined} /></TableCell>
+            <TableRowHead><Text as="span" className="episode-bundle-target" title={rowSummary(row)}>
+              <Text as="code" className={row.blockReason ? 'episode-bundle-muted' : undefined}>{row.code}</Text>
+              {row.blockReason && <StatusTag preset="neutral">{row.blockReason}</StatusTag>}
+            </Text></TableRowHead>
+            <TableCell numeric>{link ? `${link.sharedTransactions}건` : ''}</TableCell>
+            <TableCell numeric>{link ? `${link.sharedAccounts}개` : ''}</TableCell>
+            <TableCell numeric>{link?.hops != null ? `${link.hops}홉` : link ? '—' : ''}</TableCell>
+            <TableCell numeric stacked>{link?.flowCount ? <>
+              <Text as="span">{link.flowCount}건</Text>
+              {amountText(link.flowAmounts).map(text => <Text as="span" key={text}>{text}</Text>)}
+            </> : link ? '0건' : ''}</TableCell>
+            <TableCell>{link?.samePattern && <Check className="icon" aria-label="같은 패턴" />}</TableCell>
+          </TableRow>;
+        })}
+        {!sorting.rows.length && <TableRow><TableCell colSpan={linkColumns.length + 1}>
+          {rows.length ? '결과 없음' : '후보 없음'}
+        </TableCell></TableRow>}
+      </TableBody>
+    </WorkflowTable>
+  </>;
 }
-
 /**
  * Episode로 묶기·편입·연결 해제 창. 어디서 열었는지에 따라 후보가 다르다.
  * - 목록(row 없음): 묶을 수 있는 내 Alert 전부. initialCodes는 표에서 체크한 행이다.
@@ -117,29 +125,19 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
   const mode = unlink ? 'unlink' : row?.kind === 'Episode' ? 'episode' : row?.kind === 'Alert' ? 'alert' : 'list';
   const base = mode === 'alert' ? row : undefined;
   const byCode = useMemo(() => new Map(cases.map(item => [item.code, item])), [cases]);
-  const candidates = useMemo(() => {
-    if (mode === 'unlink') return cases.filter(item => row.linkedAlertCodes?.includes(item.code));
-    if (mode === 'list') return cases.filter(canTransferAlert);
-    return previewEpisodeCompanions(cases, row).map(({ item, transactions, accounts }) =>
-      ({ ...item, sharedTransactions: transactions.length, sharedAccounts: accounts.length }));
-  }, [cases, mode, row]);
-  const candidateCodes = useMemo(() => new Set(candidates.map(item => item.code)), [candidates]);
+  // 묶을 수 있는 업무: 연결 해제는 Episode에 연결된 Alert, 그 밖에는 내 담당·진행 중·미판정·미편입 Alert.
+  const movable = useCallback(item => mode === 'unlink' ? Boolean(row.linkedAlertCodes?.includes(item.code)) : canTransferAlert(item),
+    [mode, row]);
+  const pool = useMemo(() => cases.filter(item => item.kind === 'Alert' && item.code !== row?.code
+    && (mode === 'unlink' ? row.linkedAlertCodes?.includes(item.code) : true)), [cases, mode, row]);
   // 미리 고른 업무 중 묶을 수 없는 Alert와 그 이유. 지금 보는 Alert도 포함한다.
   const blocked = mode === 'unlink' ? [] : [...new Set([base?.code, ...initialCodes].filter(Boolean))]
-    .map(code => byCode.get(code)).filter(item => item?.kind === 'Alert' && !candidateCodes.has(item.code) && transferBlockReason(item))
+    .map(code => byCode.get(code)).filter(item => item?.kind === 'Alert' && transferBlockReason(item))
     .map(item => ({ code: item.code, reason: transferBlockReason(item) }));
   const baseBlocked = blocked.some(item => item.code === base?.code);
-  const excluded = useMemo(() => {
-    if (mode === 'unlink') return [];
-    const others = cases.filter(item => item.kind === 'Alert' && item.code !== row?.code && !canTransferAlert(item));
-    if (mode === 'list') return transferBlockCounts(others);
-    return transferBlockCounts(others.filter(item => {
-      const { transactions, accounts } = sharedCaseEvidence(row, item);
-      return transactions.length || accounts.length;
-    }));
-  }, [cases, mode, row]);
-  const excludedTotal = excluded.reduce((sum, [, count]) => sum + count, 0);
-  const [pickedCodes, setPickedCodes] = useState(() => initialCodes.filter(code => candidateCodes.has(code)));
+  const [pickedCodes, setPickedCodes] = useState(() => initialCodes.filter(code => byCode.get(code) && movable(byCode.get(code))));
+  const [onlyLinked, setOnlyLinked] = useState(true);
+  const linkIndex = useMemo(() => bundleLinkIndex(cases), [cases]);
   const picked = useMemo(() => new Set(pickedCodes), [pickedCodes]);
   const episodes = cases.filter(item => item.kind === 'Episode' && item.open);
   const [method, setMethod] = useState(mode === 'episode' || initialTarget ? 'existing' : 'new');
@@ -170,6 +168,22 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
     return { id: item.code, transactionIds: new Set(item.related.map(record => record.code)), color: caseGroupColor(slot), shape: caseGroupShape(slot) };
   });
   const connection = bundleConnection(graphRows);
+  // 후보 표: 지표는 지금 고른 묶음 전체와 비교한다. 고른 행은 맨 위, 나머지는 연결이 강한 순.
+  const referenceKey = graphRows.map(item => item.code).join(' ');
+  const candidateRows = useMemo(() => {
+    const measure = bundleLinkMetrics(linkIndex, referenceKey ? referenceKey.split(' ').map(code => byCode.get(code)) : []);
+    const hasReference = Boolean(referenceKey);
+    return pool.flatMap(item => {
+      const isPicked = pickedCodes.includes(item.code);
+      const link = isPicked ? null : measure(item);
+      const linked = Boolean(link && link.hops !== null);
+      const canMove = movable(item);
+      const show = isPicked || (canMove ? !onlyLinked || !hasReference || linked || mode === 'unlink' : linked);
+      return show ? [{ ...item, link, blockReason: canMove ? '' : transferBlockReason(item) }] : [];
+    }).sort((left, right) => pickedCodes.includes(right.code) - pickedCodes.includes(left.code)
+      || compareBundleLinks(left, right));
+  }, [linkIndex, referenceKey, byCode, pool, pickedCodes, onlyLinked, mode, movable]);
+  const movableTotal = pool.filter(movable).length;
 
   function changePicks(keys, checked) {
     setPickedCodes(previous => checked
@@ -236,18 +250,16 @@ export function PreviewEpisodeDialog({ cases, row, save, onClose, unlink = false
           {blocked.map(item => <Text key={item.code} className="episode-bundle-target"><Text as="code">{item.code}</Text><StatusTag preset="neutral">{item.reason}</StatusTag></Text>)}
         </Callout>}
         <Box className="episode-bundle-candidates">
-          <CandidateTable rows={candidates} shared={mode === 'alert' || mode === 'episode'} picked={picked} slots={slots}
-            onChange={changePicks} query={query} onQuery={setQuery} total={candidates.length} />
+          <CandidateTable rows={candidateRows} picked={picked} slots={slots} onChange={changePicks} query={query}
+            onQuery={setQuery} total={candidateRows.length} onlyLinked={onlyLinked} onOnlyLinked={setOnlyLinked}
+            canFilter={mode !== 'unlink' && graphRows.length > 0} />
         </Box>
         <Box className="episode-bundle-chips" aria-label="고른 Alert">
           <CountTag label={mode === 'unlink' ? '해제' : '선택'} count={selected.length} />
           {base && !baseBlocked && <CodeChip code={base.code} slot={slots.get(base.code)} note="기준" />}
           {pickedCodes.map(code => <CodeChip key={code} code={code} slot={slots.get(code)} />)}
+          {mode !== 'unlink' && <CountTag label="묶을 수 있는 Alert" count={movableTotal} />}
         </Box>
-        {excludedTotal > 0 && <Box className="episode-bundle-chips" aria-label="후보에서 빠진 Alert">
-          <CountTag label="제외" count={excludedTotal} />
-          {excluded.map(([text, count]) => <StatusTag key={text} preset="neutral">{text} {number.format(count)}</StatusTag>)}
-        </Box>}
         <Box as="label" className="case-judgment-field">변경 사유
           <Textarea required maxLength={4000} value={reason} onChange={event => setReason(event.target.value)} />
         </Box>
