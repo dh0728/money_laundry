@@ -156,7 +156,7 @@ function TableSelectionCheck({ label, checked, mixed, onChange, disabled }) {
 }
 
 function withSelectionColumn(children, selection) {
-  const { codes, rowCount, selectedCount, disabled, has, toggleVisible, toggleRow } = selection;
+  const { codes, rowCount, selectedCount, disabled, rowDisabled, has, toggleVisible, toggleRow } = selection;
   const all = rowCount > 0 && selectedCount === rowCount;
   return Children.map(children, section => {
     if (!isValidElement(section)) return section;
@@ -178,7 +178,7 @@ function withSelectionColumn(children, selection) {
       }
       const cell = <TableCell key="selection" className="table-selection-cell">
         {code !== undefined && <TableSelectionCheck label={`${code} 선택`} checked={has(code)}
-          onChange={checked => toggleRow(code, checked)} disabled={disabled} />}
+          onChange={checked => toggleRow(code, checked)} disabled={disabled || Boolean(rowDisabled?.(code))} />}
       </TableCell>;
       return cloneElement(row, {}, [cell, ...cells]);
     }));

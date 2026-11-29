@@ -2,7 +2,6 @@ import { validWorkCode } from '../../app/preview-route.js';
 
 import { applyPreviewJudgment } from './case-judgment-data.js';
 import { liveNextEpisodeCode } from './live-data.js';
-import { sharedCaseEvidence } from './case-graph-scope.js';
 
 const storageKey = 'aml-radar-preview-episode-transfers';
 const isAlert = code => validWorkCode(code) && code.startsWith('A-');
@@ -46,14 +45,91 @@ export function transferBlockReason(row) {
   return '다른 담당자';
 }
 
-// 이유별 개수. 표시 순서는 판정 완료 → 다른 담당자 → 기존 Episode 소속이다.
-export function transferBlockCounts(rows) {
-  const counts = new Map([['판정 완료', 0], ['다른 담당자', 0], ['기존 Episode 소속', 0]]);
-  for (const row of rows) {
-    const reason = transferBlockReason(row);
-    if (reason) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+// 화면이 받은 모든 업무의 거래로 만든 계좌 연결망. 묶기 창 연결 지표의 바탕이다(원장 전체가 아니라 board 거래만).
+export function bundleLinkIndex(cases) {
+  const transactions = new Map();
+  for (const row of cases) for (const record of row.related ?? []) transactions.set(record.code, record);
+  const neighbors = new Map();
+  const touching = new Map();
+  const link = (account, other, code) => {
+    if (!neighbors.has(account)) neighbors.set(account, new Set());
+    neighbors.get(account).add(other);
+    if (!touching.has(account)) touching.set(account, new Set());
+    touching.get(account).add(code);
+  };
+  for (const [code, record] of transactions) {
+    link(record.from.code, record.to.code, code);
+    link(record.to.code, record.from.code, code);
   }
-  return [...counts].filter(([, count]) => count > 0);
+  return { transactions, neighbors, touching };
+}
+
+const accountsOf = row => new Set((row.related ?? []).flatMap(record => [record.from.code, record.to.code]));
+const patternType = row => String(row.pattern ?? '').split(' ')[0];
+
+/**
+ * 기준 묶음(지금 고른 업무 전체)과 후보 하나의 연결 지표.
+ * 공유 거래·공유 계좌 수, 거리(계좌 공유 0, 거래 한 번 건너면 1, 최대 maxHops, 그 밖은 null),
+ * 직접 송금(기준 계좌와 후보만의 계좌 사이에 오간 거래 수·통화별 금액), 같은 패턴 여부.
+ * 기준이 비어 있으면 null을 돌려준다.
+ */
+export function bundleLinkMetrics(index, referenceRows, maxHops = 2) {
+  if (!referenceRows.length) return () => null;
+  const referenceAccounts = new Set(referenceRows.flatMap(row => [...accountsOf(row)]));
+  const referenceTransactions = new Set(referenceRows.flatMap(row => (row.related ?? []).map(record => record.code)));
+  const referenceTypes = new Set(referenceRows.filter(row => row.kind === 'Alert').map(patternType));
+  const distance = new Map([...referenceAccounts].map(account => [account, 0]));
+  let frontier = [...referenceAccounts];
+  for (let hop = 1; hop <= maxHops && frontier.length; hop++) {
+    const next = [];
+    for (const account of frontier) {
+      for (const other of index.neighbors.get(account) ?? []) {
+        if (distance.has(other)) continue;
+        distance.set(other, hop);
+        next.push(other);
+      }
+    }
+    frontier = next;
+  }
+  return row => {
+    const accounts = accountsOf(row);
+    let hops = null;
+    for (const account of accounts) {
+      const value = distance.get(account);
+      if (value !== undefined && (hops === null || value < hops)) hops = value;
+    }
+    const flowCodes = new Set();
+    for (const account of accounts) {
+      if (referenceAccounts.has(account)) continue;
+      for (const code of index.touching.get(account) ?? []) {
+        const record = index.transactions.get(code);
+        const other = record.from.code === account ? record.to.code : record.from.code;
+        if (referenceAccounts.has(other)) flowCodes.add(code);
+      }
+    }
+    const flowAmounts = {};
+    for (const code of flowCodes) {
+      const { amount, currency } = index.transactions.get(code);
+      if (Number.isFinite(amount) && currency) flowAmounts[currency] = (flowAmounts[currency] ?? 0) + amount;
+    }
+    return {
+      sharedTransactions: (row.related ?? []).filter(record => referenceTransactions.has(record.code)).length,
+      sharedAccounts: [...accounts].filter(account => referenceAccounts.has(account)).length,
+      hops,
+      flowCount: flowCodes.size,
+      flowAmounts,
+      samePattern: row.kind === 'Alert' && referenceTypes.has(patternType(row)),
+    };
+  };
+}
+
+// 연결 지표 기본 정렬: 공유 거래 → 공유 계좌 → 직접 송금 → 거리(가까운 순) → ID.
+export function compareBundleLinks(left, right) {
+  const a = left.link;
+  const b = right.link;
+  if (!a || !b) return Boolean(b) - Boolean(a) || left.code.localeCompare(right.code);
+  return b.sharedTransactions - a.sharedTransactions || b.sharedAccounts - a.sharedAccounts || b.flowCount - a.flowCount
+    || (a.hops ?? Infinity) - (b.hops ?? Infinity) || left.code.localeCompare(right.code);
 }
 
 // 고른 업무끼리 겹치는 계좌·거래와, 다른 어느 업무와도 겹치지 않는 업무. 2건 미만이면 떨어진 업무를 따지지 않는다.
@@ -81,15 +157,6 @@ export function bundleConnection(rows) {
     transactions: sharedTransactions.map(([code]) => code),
     isolated: rows.length > 1 ? rows.map(row => row.code).filter(code => !linked.has(code)) : [],
   };
-}
-
-// Alert와 계좌·거래를 공유하면서 함께 묶을 수 있는(내 담당·열림·미판정·미편입) Alert. 공유 거래가 많은 순, 그다음 공유 계좌 순.
-export function previewEpisodeCompanions(cases, row) {
-  return cases.filter(item => item.code !== row.code && canTransferAlert(item))
-    .map(item => ({ item, ...sharedCaseEvidence(row, item) }))
-    .filter(({ transactions, accounts }) => transactions.length || accounts.length)
-    .sort((a, b) => b.transactions.length - a.transactions.length || b.accounts.length - a.accounts.length
-      || a.item.code.localeCompare(b.item.code));
 }
 
 export function previewEpisodeWillDissolve(episode, unlinkCount) {

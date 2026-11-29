@@ -36,6 +36,10 @@
   align-items: center;
   gap: var(--aml-space-4) var(--aml-space-8);
 }
+.episode-bundle-search { display: flex; align-items: center; gap: var(--aml-space-12) }
+.episode-bundle-search > :first-child { flex: 1; min-inline-size: 0 }
+.episode-bundle-search > :not(:first-child) { flex: none }
+.episode-bundle-muted { color: var(--muted-text) }
 .episode-bundle-target { display: flex; flex-wrap: wrap; align-items: center; gap: var(--aml-space-4) }
 .episode-bundle-chip { display: inline-flex; align-items: center; gap: var(--aml-space-4) }
 .episode-bundle-chip > span { color: var(--muted-text) }
