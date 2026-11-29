@@ -53,6 +53,24 @@ it('shows adjacent controls with a live page label and keeps focus on refresh', 
   expect(next).toBeDisabled();
 });
 
+it('쪽수 칸에 번호를 넣으면 그 쪽으로 가고, 범위를 넘으면 끝 쪽으로 맞추며, Esc는 되돌린다', () => {
+  const onPageChange = vi.fn();
+  render(<FooterPagination label="목록 페이지" page={0} pageCount={5} onPageChange={onPageChange} />);
+  const field = screen.getByRole('textbox', { name: '지금 페이지 번호' });
+  expect(field).toHaveValue('1');
+  fireEvent.change(field, { target: { value: '3' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onPageChange).toHaveBeenLastCalledWith(2);
+  fireEvent.change(field, { target: { value: '99' } });
+  fireEvent.blur(field);
+  expect(onPageChange).toHaveBeenLastCalledWith(4);
+  fireEvent.change(field, { target: { value: '4' } });
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(field).toHaveValue('1');
+  fireEvent.blur(field);
+  expect(onPageChange).toHaveBeenCalledTimes(2);
+});
+
 it('paginates the ledger table and loads more ledger cards without a footer', () => {
   const paginationHost = document.createElement('div');
   const { container, rerender, unmount } = render(<BenchmarkLedger dataset={dataset} paginationHost={paginationHost} />);

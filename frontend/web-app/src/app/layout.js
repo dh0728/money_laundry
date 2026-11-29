@@ -1844,11 +1844,17 @@ async function markInboxRead(items) {
   renderNotifications();
 }
 
-async function loadNotificationCases(item, host) {
+// 알림 상세의 연결 업무 넘김 버튼. 창을 다시 그릴 때마다 같은 React 뿌리를 다시 쓴다.
+let notificationCasesPager;
+// 쪽을 빠르게 옮기면 앞 요청의 응답이 늦게 와서 덮을 수 있다. 마지막 요청의 응답만 그린다.
+let notificationCasesRequest = 0;
+
+async function loadNotificationCases(item, host, page = 0) {
+  const request = ++notificationCasesRequest;
   try {
-    const result = await fetchNotificationCases(item.id, 0);
-    if (!notificationDialog.open || openedNotificationId !== item.id) return;
-    // 서버 번호 대신 화면과 같은 업무 코드(A-…, E-…)로 보이고, 20건에서 자르면 남은 수를 알린다(검수 체크리스트 15·29번).
+    const result = await fetchNotificationCases(item.id, page);
+    if (request !== notificationCasesRequest || !notificationDialog.open || openedNotificationId !== item.id) return;
+    // 서버 번호 대신 화면과 같은 업무 코드(A-…, E-…)로 보이고, 20건씩 이전 · 다음으로 넘긴다(검수 체크리스트 15·29번).
     const codes = new Map(liveSource().cases.map(row => [`${row.code[0]}${serverIdFromCode(row.code)}`, row.code]));
     const list = HTMLNode(BoxHTML('', '', 'ul'));
     for (const record of result.content) {
@@ -1858,9 +1864,17 @@ async function loadNotificationCases(item, host) {
       row.append(code ? HTMLNode(TextHTML(code, '', 'code')) : `${record.kind === 'ALERT' ? 'Alert' : 'Episode'} ${record.caseId}`);
       list.append(row);
     }
-    const rest = (result.totalElements ?? 0) - result.content.length;
-    if (rest > 0) list.append(HTMLNode(BoxHTML(TextHTML(`외 ${rest.toLocaleString('ko-KR')}건`, 'class="notification-more-note"', 'span'), '', 'li')));
-    if (list.children.length) host.replaceChildren(list);
+    if (!list.children.length) return;
+    if (notificationCasesPager?.host !== host) {
+      notificationCasesPager?.root.unmount();
+      const node = HTMLNode(BoxHTML('', 'class="notification-cases-pages"'));
+      notificationCasesPager = { host, node, root: createRoot(node) };
+    }
+    host.replaceChildren(list, notificationCasesPager.node);
+    notificationCasesPager.root.render(createElement(FooterPagination, {
+      compact: true, label: '연결 업무 페이지 이동', page: result.number ?? page, pageCount: result.totalPages ?? 1,
+      total: result.totalElements, onPageChange: next => loadNotificationCases(item, host, next),
+    }));
   } catch {
     if (notificationDialog.open && openedNotificationId === item.id) host.textContent = '연결된 업무를 불러오지 못했습니다.';
   }
