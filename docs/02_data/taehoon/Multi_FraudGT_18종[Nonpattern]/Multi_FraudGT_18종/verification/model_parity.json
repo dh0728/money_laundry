@@ -1,0 +1,55 @@
+{
+ "summary": {
+  "result": "일치",
+  "batches": 2,
+  "targets": 1024,
+  "max_logit_diff_vs_training_code": 0.0,
+  "alert_agreement_with_stored_test": 1.0,
+  "note": "같은 부분 그래프에서 노트북이 만든 입력 텐서 9개가 학습 코드와 모두 같고 로짓도 같다. 저장된 Test 점수는 다른 묶음·다른 무작위 이웃(GPU)이라 경보 판정 일치율만 본다"
+ },
+ "details": {
+  "batch0": {
+   "targets": 512,
+   "nodes": 35393,
+   "forward_edges": 210180,
+   "reverse_edges": 198904,
+   "same_rows": true,
+   "same_inputs": {
+    "node_features": true,
+    "edge_index": true,
+    "edge_features": true,
+    "target_index": true,
+    "target_features": true,
+    "incoming": true,
+    "outgoing": true,
+    "ports": true,
+    "target_ports": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_mean_abs_logit_diff": 1.496083378791809,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  },
+  "batch1": {
+   "targets": 512,
+   "nodes": 37248,
+   "forward_edges": 218425,
+   "reverse_edges": 207926,
+   "same_rows": true,
+   "same_inputs": {
+    "node_features": true,
+    "edge_index": true,
+    "edge_features": true,
+    "target_index": true,
+    "target_features": true,
+    "incoming": true,
+    "outgoing": true,
+    "ports": true,
+    "target_ports": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_mean_abs_logit_diff": 1.404503345489502,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  }
+ },
+ "made": "2026-11-29 00:05"
+}

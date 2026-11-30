@@ -1,0 +1,89 @@
+{
+ "summary": {
+  "result": "일치",
+  "batches": 4,
+  "targets": 2048,
+  "max_logit_diff_vs_training_code": 0.0,
+  "max_logit_diff_vs_stored_test": 7.62939453125e-06,
+  "note": "학습 때 Test 채점과 같은 묶음(간선 100만 초과 시 반으로 나눔)에서 그래프(계좌·거래·방향·대상 표시)가 학습 코드의 C 샘플러 결과와 완전히 같고, 로짓 차이는 부동소수 오차 수준. 저장된 Test 점수는 GPU 로 채점한 값이라 CPU 와 아주 조금 다르다"
+ },
+ "details": {
+  "2022-10-20#0": {
+   "targets": 512,
+   "graph_nodes": 69326,
+   "graph_edges": 867380,
+   "state_nodes": 9081,
+   "full_priority_segments": 0,
+   "same_graph": {
+    "nodes": true,
+    "edges": true,
+    "edge_ends": true,
+    "targets": true,
+    "flags": true,
+    "ego": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_max_abs_logit_diff": 7.62939453125e-06,
+   "training_code_cpu_vs_stored_gpu_max_abs_logit_diff": 7.62939453125e-06,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  },
+  "2022-10-20#1": {
+   "targets": 512,
+   "graph_nodes": 65207,
+   "graph_edges": 777092,
+   "state_nodes": 8158,
+   "full_priority_segments": 0,
+   "same_graph": {
+    "nodes": true,
+    "edges": true,
+    "edge_ends": true,
+    "targets": true,
+    "flags": true,
+    "ego": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_max_abs_logit_diff": 3.814697265625e-06,
+   "training_code_cpu_vs_stored_gpu_max_abs_logit_diff": 3.814697265625e-06,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  },
+  "2022-10-28#0": {
+   "targets": 512,
+   "graph_nodes": 70514,
+   "graph_edges": 873318,
+   "state_nodes": 9062,
+   "full_priority_segments": 0,
+   "same_graph": {
+    "nodes": true,
+    "edges": true,
+    "edge_ends": true,
+    "targets": true,
+    "flags": true,
+    "ego": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_max_abs_logit_diff": 7.62939453125e-06,
+   "training_code_cpu_vs_stored_gpu_max_abs_logit_diff": 7.62939453125e-06,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  },
+  "2022-10-28#1": {
+   "targets": 512,
+   "graph_nodes": 65966,
+   "graph_edges": 787441,
+   "state_nodes": 7638,
+   "full_priority_segments": 0,
+   "same_graph": {
+    "nodes": true,
+    "edges": true,
+    "edge_ends": true,
+    "targets": true,
+    "flags": true,
+    "ego": true
+   },
+   "notebook_vs_training_code_max_abs_logit_diff": 0.0,
+   "notebook_vs_stored_test_max_abs_logit_diff": 7.62939453125e-06,
+   "training_code_cpu_vs_stored_gpu_max_abs_logit_diff": 7.62939453125e-06,
+   "alert_at_0_5_agreement_with_stored": 1.0
+  }
+ },
+ "made": "2026-11-29 00:09"
+}

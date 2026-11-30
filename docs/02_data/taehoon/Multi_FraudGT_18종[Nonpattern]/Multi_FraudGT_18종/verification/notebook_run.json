@@ -1,0 +1,12 @@
+{
+ "summary": {
+  "result": "실행 성공",
+  "seconds": 5.4,
+  "scored": 692,
+  "alerts": 32,
+  "merged_duplicates": 1,
+  "max_risk_score": 0.9997772358020984,
+  "note": "examples/ 합성 자료(거래 6,770건, 계좌 203개)로 노트북 전체를 CPU 에서 실행. 합성 자료라 점수 크기에 의미는 없고 실행 경로만 확인한다"
+ },
+ "made": "2026-11-29 00:12"
+}

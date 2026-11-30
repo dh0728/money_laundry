@@ -1,0 +1,10 @@
+# 검증한 환경: Python 3.12.16 (Linux, CPU 로 확인. 가중치는 CPU/GPU 모두 읽힌다)
+# torch 는 CUDA 빌드를 쓰려면 먼저 설치한다:  pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu126
+torch==2.10.0
+torch_geometric==2.8.1
+# SALT-GNN 은 이웃 추출을 직접 하므로 pyg_lib 가 필요 없다(TransformerConv 만 쓴다)
+# SALT-GNN 은 이웃 우선순위를 DuckDB hash() 로 정한다. 버전이 바뀌면 hash 값이 바뀔 수 있으므로 고정한다
+duckdb==2.0.0
+numpy==2.4.1
+pandas==3.0.3
+pyarrow==24.0.0

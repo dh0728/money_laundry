@@ -1,0 +1,254 @@
+{
+ "summary": {
+  "result": "일치",
+  "checked_groups": 41,
+  "mismatched_groups": [],
+  "max_abs_diff_features": 0.0,
+  "note": "닫힌 계좌 묶음(HI-Large 계좌 3,031개의 전체 이력)에서 노트북 전처리 값과 학습 캐시 값을 견줌. 7종 실수 열은 학습 때 float16 저장이라 노트북도 float16 반올림"
+ },
+ "details": {
+  "transactions": 409956,
+  "closed_nodes": 3031,
+  "edges_both_closed": 42831,
+  "prepare_seconds": 1.7,
+  "edge.pair_prior_count": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "edge.pair_gap_minutes": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "edge.receiver_gap_minutes": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "edge.paid_currency_z": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "edge.reverse_history_count": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "edge.pair_age_at_day_start": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.minute_receiver_vs_prior_hour": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.src_day_ccy_flow_balance": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.dst_day_ccy_flow_balance": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.src_day_ccy_rate_vs_prior": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.dst_day_ccy_rate_vs_prior": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.src_prior_ccy_amount_vs_mean": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.dst_prior_ccy_amount_vs_mean": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.src_day_ccy_log_matching_in_amount": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.src_prior_ccy_amount_seen": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.dst_prior_ccy_amount_seen": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "x7.pair_amount_seen_before_day": {
+   "rows": 42831,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "port.in": {
+   "rows": 209603,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "port.out": {
+   "rows": 243184,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-14.log_out_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-14.log_in_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-14.log_reciprocal_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-14.log_entity_observed_accounts": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-14.log_entity_out_diversity": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "degree.2022-10-14": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-20.log_out_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-20.log_in_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-20.log_reciprocal_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-20.log_entity_observed_accounts": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-20.log_entity_out_diversity": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "degree.2022-10-20": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-28.log_out_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-28.log_in_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-28.log_reciprocal_neighbors": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-28.log_entity_observed_accounts": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "node.2022-10-28.log_entity_out_diversity": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "degree.2022-10-28": {
+   "rows": 3031,
+   "max_abs_diff": 0.0,
+   "over_1e4": 0,
+   "over_1e2": 0
+  },
+  "order.incoming_priority": {
+   "nodes": 3031,
+   "identical": 3031
+  },
+  "order.incoming_time": {
+   "nodes": 3031,
+   "identical": 3031
+  },
+  "order.outgoing_priority": {
+   "nodes": 3031,
+   "identical": 3031
+  },
+  "order.outgoing_time": {
+   "nodes": 3031,
+   "identical": 3031
+  }
+ },
+ "made": "2026-11-28 23:45"
+}
