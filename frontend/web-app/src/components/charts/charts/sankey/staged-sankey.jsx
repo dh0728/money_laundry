@@ -12,6 +12,8 @@ import { readChartNumber } from '../../chart-design-values';
 const formatCount = new Intl.NumberFormat('ko-KR');
 const countLabel = (count, unit = '건') => count == null ? '' : formatCount.format(count) + unit;
 const nodeColor = node => node.color;
+// A pass-through node continues the band across a column without a bar, label, or tooltip of its own.
+const passThrough = { 'aria-hidden': true, style: { pointerEvents: 'none' } };
 
 function layoutFor(stages) {
   return (data, size) => {
@@ -44,13 +46,13 @@ function Labels() {
     linkCaptionInset: readChartNumber('--chart-sankey-link-caption-inset', 9),
   }));
   return <g className="staged-sankey-labels" aria-hidden="true">
-    {nodes.map(node => {
+    {nodes.filter(node => !node.pass).map(node => {
       const x = node.x1 + offsets.nodeInset;
       const y = (node.y0 + node.y1) / 2;
       return <g key={node.index}>
         <text x={x} y={y} dy={node.detail ? offsets.labelWithDetail : offsets.label}>
           {node.name}
-          <tspan dx={offsets.countInset}>{[countLabel(node.count, node.unit), node.ratio].filter(Boolean).join(' · ')}</tspan>
+          <tspan dx={offsets.countInset}>{[countLabel(node.count, node.unit), node.ratio].filter(Boolean).join(' ')}</tspan>
           {node.detail && <tspan x={x} dy={offsets.detail}>{node.detail}</tspan>}
         </text>
       </g>;
@@ -65,7 +67,7 @@ function Labels() {
 
 function TooltipValue({ title, count, unit, note }) {
   return <TooltipContent title={title}>
-    <Text tone="muted">{[countLabel(count, unit), note].filter(Boolean).join(' · ')}</Text>
+    <Text tone="muted">{[countLabel(count, unit), note].filter(Boolean).join(', ')}</Text>
   </TooltipContent>;
 }
 
@@ -90,7 +92,8 @@ export function StagedSankey({ data, stages, label, reduced, fill = false }) {
       <SankeyChart data={data} layout={layout} margin={design.margin} className="staged-sankey-chart"
         nodeWidth={design.nodeWidth} nodePadding={design.nodePadding} animationDuration={reduced ? 0 : undefined} interactionLabel={label}>
         <SankeyLink reveal={!reduced} useGradient={false} strokeOpacity={design.linkOpacity} getLinkColor={link => link.color ?? link.target.color} />
-        <SankeyNode showLabels={false} showValueLabels={false} getNodeColor={nodeColor} />
+        <SankeyNode showLabels={false} showValueLabels={false} getNodeColor={nodeColor}
+          getGroupProps={index => data.nodes[index]?.pass ? passThrough : undefined} />
         <Labels />
         <SankeyTooltip horizontalViewportRef={scrollerRef} entrance={!reduced} exit={!reduced}
           nodeContent={({ node }) => <TooltipValue title={node.name} count={node.count} unit={node.unit} note={node.detail ?? node.ratio} />}

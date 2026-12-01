@@ -30,7 +30,8 @@ export function alertEvidenceCodes(cases) {
 }
 
 const statusCounts = () => ({ pending: 0, inProgress: 0, done: 0 });
-const routeCounts = () => ({ ...statusCounts(), verdicts: { normal: 0, suspicious: 0, unclassified: 0 } });
+const routeCounts = () => ({ ...statusCounts(), overdue: { pending: 0, inProgress: 0 },
+  verdicts: { normal: 0, suspicious: 0, unclassified: 0 } });
 const alertStatuses = { '처리 전': 'pending', '처리 중': 'inProgress', '처리 완료': 'done' };
 const boardStatuses = { pending: '처리 전', inProgress: '처리 중', done: '처리 완료' };
 const verdicts = { normal: 'normal', abnormal: 'suspicious' };
@@ -183,6 +184,8 @@ export function investigationDashboard(allCases, cases, dates, { assignmentRows 
       if (day) day[status]++;
     }
     route[status]++;
+    const age = (episode ?? row).elapsed;
+    if (status !== 'done' && Number.isFinite(age) && age >= 0 && isOverdueCaseAge(age)) route.overdue[status]++;
     if (status === 'done') {
       const verdict = (episode ?? row).verdict;
       verdictByCode[row.code] = verdict;

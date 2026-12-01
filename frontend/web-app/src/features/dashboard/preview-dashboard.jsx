@@ -124,7 +124,7 @@ function PersonalTodaySummary({ snapshot, dataSource, asOfDate }) {
   return <TodayMetricCards items={items} dataSource={dataSource} date={date} asOfDate={asOfDate} className="dashboard-today-metrics-four" />;
 }
 
-const personalStages = ['배정된 업무', '현재 상태', '완료 판정'];
+const personalStages = ['배정 업무', '착수', '판정'];
 const historyClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short',
 });
