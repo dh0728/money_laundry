@@ -64,7 +64,7 @@ public final class DashboardQueries {
 
   /**
    * 새 화면 대시보드의 거래 지표. 거래일 기준 일별 전체·의심 거래 수와 신규 계좌·소유자 수, 기간 내 의심 거래의 유형별·시간대별·점수별 수를 이미 집계된
-   * ops.dashboard_* 표에서만 읽는다.
+   * ops.dashboard_* 표에서 읽는다. 일별 Alert 연결 의심 거래 수(linkedSuspicious)만 Alert 근거 거래에서 바로 센다.
    */
   public Map<String, Object> transactionDays(LocalDate from, LocalDate to) {
     if (from == null || to == null || from.isAfter(to) || from.plusYears(2).isBefore(to))
@@ -82,6 +82,34 @@ public final class DashboardQueries {
       """,
             java.sql.Date.valueOf(from),
             java.sql.Date.valueOf(to));
+    // Alert로 이어진 의심 거래 수. 공개된(병합되지 않은) Alert의 현재 조사 대상 거래 중 모델이 의심으로 본 거래를 거래일별로 한 번씩 센다.
+    // Alert 근거 거래에서 출발해 거래별 점수를 기본 키로 찾으므로 원장 전체를 훑지 않는다.
+    var linked = new HashMap<String, Object>();
+    jdbc.query(
+        """
+      with members as (
+        select distinct m.tx_id from review.current_members m
+        join review.alerts a on a.alert_id=m.case_id
+        where a.published_version is not null and a.merged_into_alert_id is null
+          and m.review_role='SUBJECT' and m.state in ('PENDING','DECIDED')
+      )
+      select to_char(t.business_date,'YYYY-MM-DD') as date,count(*)::bigint as n
+      from members x join ledger.transactions t on t.tx_id=x.tx_id
+      where t.business_date between ? and ? and exists(
+        select 1 from analysis.current_scores c
+        join analysis.scores i on i.run_id=c.run_id and i.tx_id=c.tx_id
+        join analysis.runs ar on ar.run_id=i.run_id
+        join analysis.jobs j on j.job_id=ar.job_id and j.current_run_id=ar.run_id
+        where c.tx_id=t.tx_id and j.status='COMPLETED' and ar.status='COMPLETED'
+          and i.p_laundering>=j.threshold_value)
+      group by t.business_date
+      """,
+        row -> {
+          linked.put(row.getString("date"), row.getLong("n"));
+        },
+        java.sql.Date.valueOf(from),
+        java.sql.Date.valueOf(to));
+    for (var day : days) day.put("linkedSuspicious", linked.getOrDefault(day.get("date"), 0L));
     var types =
         jdbc.queryForList(
             "select coalesce(type_class,0) as type,sum(n)::bigint as count from ops.dashboard_model_counts where suspicious and business_date between ? and ? group by 1 order by 1",
