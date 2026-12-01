@@ -2,21 +2,25 @@ import { expect, test } from 'vitest';
 import { personalInvestigationFlow } from './dashboard-flows.js';
 import { personalWorkHistory } from './personal-work-history.js';
 
-test('the personal flow counts assigned cases once and splits completed cases by verdict', () => {
+test('the personal flow follows the lifecycle: waiting work stops at its step and started work passes on to the verdict', () => {
   const mine = [
-    { code: 'alert-one', kind: 'Alert', status: '처리 전' },
+    { code: 'alert-unread', kind: 'Alert', status: '처리 전', unread: true, elapsed: 5 },
+    { code: 'alert-one', kind: 'Alert', status: '처리 전', elapsed: 1 },
     { code: 'alert-two', kind: 'Alert', status: '처리 완료', verdict: 'unjudged' },
+    { code: 'episode-open', kind: 'Episode', status: '처리 중', elapsed: 4 },
     { code: 'episode', kind: 'Episode', status: '처리 완료', verdict: 'normal' },
   ];
   const { nodes, links } = personalInvestigationFlow(mine, {
     statusByCode: { 'alert-two': '처리 완료' }, verdictByCode: { 'alert-two': 'abnormal' },
   });
-  expect(nodes.map(({ name, count }) => [name, count])).toEqual([
-    ['Alert', 2], ['Episode', 1], ['처리 전', 1], ['처리 완료', 2], ['정상 판정', 1], ['이상 판정', 1],
+  expect(nodes.map(({ name, stage, count, detail, pass }) => [name, stage, count, detail, pass])).toEqual([
+    ['Alert', 0, 3, undefined, undefined], ['Episode', 0, 2, undefined, undefined],
+    ['미확인', 1, 1, '3일 초과 1건', undefined], ['착수 대기', 1, 1, undefined, undefined], ['착수', 1, 3, undefined, true],
+    ['판정 대기', 2, 1, '3일 초과 1건', undefined], ['이상 판정', 2, 1, undefined, undefined], ['정상 종결', 2, 1, undefined, undefined],
   ]);
   expect(links.map(({ source, target, count }) => [nodes[source].name, nodes[target].name, count])).toEqual([
-    ['Alert', '처리 전', 1], ['Alert', '처리 완료', 1], ['Episode', '처리 완료', 1],
-    ['처리 완료', '정상 판정', 1], ['처리 완료', '이상 판정', 1],
+    ['Alert', '미확인', 1], ['Alert', '착수 대기', 1], ['Alert', '착수', 1], ['Episode', '착수', 2],
+    ['착수', '판정 대기', 1], ['착수', '이상 판정', 1], ['착수', '정상 종결', 1],
   ]);
 });
 

@@ -2,7 +2,8 @@ import { getJson } from '@/api/common';
 import { fetchReviewUsers } from '@/api/liveReview';
 import { modelRiskBand, modelRiskLabels } from '../settings/model-risk-settings.js';
 import { isOverdueCaseAge } from '../investigation/case-age.js';
-import { alertEvidenceCodes, caseLifecycleByDay, dashboardBusinessDate, dashboardDateKey as dateKey, investigationDashboard } from './dashboard-investigation.js';
+import { alertEvidenceCodes, caseLifecycleByDay, dashboardBusinessDate, dashboardDateKey as dateKey, investigationDashboard,
+  personalWorkSnapshot } from './dashboard-investigation.js';
 
 // 서비스 모드 대시보드 숫자. 화면이 읽는 모양은 mocks/dashboard-fixtures.js의 dashboardFixtureResponse와 같다.
 // 업무 지표는 서버에서 받은 Alert·Episode로 계산한다. 전체 거래 수·의심 거래 수·유형별 수는 서버 집계를 읽고,
@@ -149,6 +150,8 @@ export async function liveDashboardResponse(source, { mine, rows, population, ra
     ...investigationDashboard(source.cases, cases, dates, {
       assignmentRows: completedPopulation, roster, businessAt: mine ? undefined : source.businessAt, todayDetection,
     }),
+    // 오늘 할 일은 조회 기간·필터와 상관없이 지금 내 담당 업무 전체로 센다(전체 대시보드와 같다).
+    ...(mine && { personalSnapshot: personalWorkSnapshot(source.cases, source.mine, source.businessAt) }),
     hourly: kpiHours.map((label, i) => ({
       label,
       // 전체를 볼 때는 서버가 센 시간대별 거래 수를 쓴다(09시가 첫 칸). 일부 사건만 볼 때는 근거 거래로 센다.

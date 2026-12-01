@@ -182,7 +182,7 @@ const volumeDetail = [
   { label: '세탁 라벨 비율', color: 'var(--chart-suspect)', value: row => share(row.labeled, row.total) },
 ];
 const transactionStages = ['수신처', '전체 거래', '이진 분류', '패턴 분류'];
-const investigationStages = ['의심 거래', 'Alert 연결', '조사 경로', '현재 상태', '완료 판정'];
+const investigationStages = ['의심 거래', 'Alert 생성', '조사 단위', '착수', '판정'];
 const riskScoreColors = {
   high: 'var(--chart-suspect)',
   medium: 'var(--dashboard-score-middle)',
@@ -459,10 +459,10 @@ export function Analytics({ data, reduced, summary, today, board, boardEntries, 
   const scope = data.coverageScope === 'case-evidence' ? '선택 업무의 근거 거래' : null;
   const investigationNote = data.linked == null
     ? '의심 거래의 Alert 연결 집계 미제공'
-    : '첫 구간은 거래 건수 · 이후에는 Alert 건수';
+    : '첫 구간은 거래 건수, 이후에는 Alert 건수';
   const { episodeAlerts, totalAlerts } = data.investigation ?? {};
   const episodeNote = totalAlerts > 0 && episodeAlerts != null
-    ? ` · Episode 편입 ${integer.format(episodeAlerts)}/${integer.format(totalAlerts)}` : '';
+    ? `, Episode 편입 ${integer.format(episodeAlerts)}/${integer.format(totalAlerts)}` : '';
   return <Box as="section" className="dashboard-analytics dashboard-workflow-charts dashboard-institution-relations"
     aria-label="기관 탐지 현황">
     <DashboardFocusGrid {...(data.asOfDate && { title: `${data.asOfDate} 기준 업무` })}>

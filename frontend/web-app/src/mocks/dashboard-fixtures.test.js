@@ -102,7 +102,13 @@ it('connects each sample Episode to distinct Alerts and their source transaction
   expect(investigation.routes.episode.verdicts.normal).toBeGreaterThan(0);
   expect(investigation.routes.episode.verdicts.suspicious).toBeGreaterThan(0);
   expect(data.unlinked).toBeGreaterThan(0);
-  expect(investigationFlow(data).nodes).toContainEqual(expect.objectContaining({ name: 'Episode 편입', count: 84 }));
+  const flow = investigationFlow(data);
+  expect(flow.nodes).toContainEqual(expect.objectContaining({ name: 'Episode 편입', count: 84 }));
+  // 열마다 대기가 맨 위, 그다음 후속 업무가 남은 결과, 끝난 결과 순이다. 착수 막대는 띠만 지나가는 자리다.
+  expect(flow.nodes.filter(node => node.stage >= 3).map(({ name, stage, count, pass }) => [name, stage, count, pass ?? false]))
+    .toEqual([['착수 대기', 3, 27, false], ['착수', 3, 124, true], ['판정 대기', 4, 88, false],
+      ['이상 판정', 4, investigation.routes.individual.verdicts.suspicious + investigation.routes.episode.verdicts.suspicious, false],
+      ['정상 종결', 4, investigation.routes.individual.verdicts.normal + investigation.routes.episode.verdicts.normal, false]]);
   expect(reviewStatusTotals(data.dailyAlertStatus)).toMatchObject({ pending: 27, inProgress: 88, done: 36, unfinished: 115, total: 151 });
   expect(reviewStatusTotals(data.dailyEpisodeStatus)).toMatchObject({ inProgress: 27, done: 10, unfinished: 27, total: 37 });
   expect(reviewStatusTotals([investigation.routes.individual])).toMatchObject({ pending: 27, inProgress: 26, done: 14, total: 67 });

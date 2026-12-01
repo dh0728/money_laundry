@@ -88,10 +88,12 @@ function LoadingChart({ className = '', chartClass = 'dashboard-proportion-band'
 
 const todayMetricSlots = ['open-alerts', 'overdue', 'episodes', 'handled', 'suspicious'];
 
-function LoadingTodayMetrics() {
+const personalTodayMetricSlots = ['unread', 'open', 'overdue', 'judged'];
+
+function LoadingTodayMetrics({ slots = todayMetricSlots }) {
   return <Box as="section" className="dashboard-today-summary">
-    <Grid columns={5} className="dashboard-today-metrics">
-      {todayMetricSlots.map(slot => <Panel as="article" key={slot}>
+    <Grid columns={slots.length} className={`dashboard-today-metrics${slots.length === 4 ? ' dashboard-today-metrics-four' : ''}`}>
+      {slots.map(slot => <Panel as="article" key={slot}>
         <Stack>
           <Skeleton className="dashboard-loading-note" />
           <Skeleton className="dashboard-loading-value" />
@@ -171,6 +173,9 @@ export function DashboardSkeleton({ mine, appearance, benchmark = false }) {
   if (benchmark) return <BenchmarkDashboardSkeleton mine={mine} appearance={appearance} />;
   return <Box className="preview-dashboard dashboard-loading" data-mine={mine} aria-busy="true">
     <Text as="span" className="visually-hidden" role="status">대시보드 불러오는 중</Text>
+    {mine && <DashboardFocusGrid loading aria-hidden="true" className="dashboard-focus-grid dashboard-personal-today">
+      <LoadingTodayMetrics slots={personalTodayMetricSlots} />
+    </DashboardFocusGrid>}
     {mine ? <PersonalDashboardOverview aria-hidden="true" recommendation={<LoadingRecommendation reduced={appearance.reduced} />}>
       <LoadingChart className="dashboard-personal-flow" chartClass="staged-sankey-chart" showNote={false} />
       <LoadingChart className="dashboard-personal-history" chartClass="dashboard-loading-history" />

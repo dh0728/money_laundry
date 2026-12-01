@@ -6,7 +6,7 @@ import CountUp from '../../components/react-bits/CountUp';
 import { CaseProgressBoard } from '../investigation/preview-case-card';
 import {
   BenchmarkAnalyticsSkeleton, DashboardAnalyticsSkeleton, DashboardBoardSkeleton,
-  DashboardMetricGrid, PersonalDashboardOverview,
+  DashboardFocusGrid, DashboardMetricGrid, PersonalDashboardOverview,
 } from './dashboard-layout';
 import { ibmLaundering, ibmTotal } from '../investigation/ibm-hi-small-aggregate';
 import { benchmarkDashboardMetrics } from './benchmark-dashboard-metrics';
@@ -83,10 +83,14 @@ function DashboardTodaySummary({ snapshot, dataSource, asOfDate }) {
       tone: 'suspect', chartValue: detection?.suspicious, chartTotal: detection?.analyzed, basis: detectionLabel },
   ];
 
-  // 지표마다 패널 한 장으로 나눈다. 묶음 제목은 섹션 제목 "오늘 할 일"이 맡아서 패널 제목은 두지 않는다.
+  return <TodayMetricCards items={items} dataSource={dataSource} date={date} asOfDate={asOfDate} />;
+}
+
+// 지표마다 패널 한 장으로 나눈다. 묶음 제목은 섹션 제목 "오늘 할 일"이 맡아서 패널 제목은 두지 않는다.
+function TodayMetricCards({ items, dataSource, date, asOfDate, className }) {
   return <Stack as="section" className="dashboard-today-summary" aria-label={asOfDate ? `${asOfDate} 업무` : '오늘의 업무'}>
     {dataSource === 'sample' && <Text className="dashboard-note">샘플 · {date}</Text>}
-    <Grid columns={5} className="dashboard-today-metrics">
+    <Grid columns={items.length} className={['dashboard-today-metrics', className].filter(Boolean).join(' ')}>
       {items.map(({ title, value, detail, tone, quiet, emptyReason, chartValue, chartTotal, basis }) => <Panel as="article" key={title}
         data-kpi-tone={emptyReason ? undefined : tone} data-kpi-quiet={quiet || undefined}>
         <Stack>
@@ -101,7 +105,26 @@ function DashboardTodaySummary({ snapshot, dataSource, asOfDate }) {
   </Stack>;
 }
 
-const personalStages = ['배정된 업무', '현재 상태', '완료 판정'];
+// 개인 대시보드의 오늘 할 일: 새로 받음 → 남음 → 늦음 → 오늘 끝냄 순서로 둔다. 막대는 남은 업무 중 비율이다.
+function PersonalTodaySummary({ snapshot, dataSource, asOfDate }) {
+  if (!snapshot?.date) return null;
+  const day = asOfDate ? '당일' : '오늘';
+  const { date, unread, pending, inProgress, overdue3Days, pastDue, judged, judgedNormal, judgedSuspicious } = snapshot;
+  const open = pending + inProgress;
+  const items = [
+    { title: '새 업무', value: count(unread), detail: '읽기 전',
+      tone: unread > 0 ? 'pending' : undefined, quiet: !unread, chartValue: unread, chartTotal: open },
+    { title: '남은 업무', value: count(open), detail: `처리 전 ${count(pending)}, 처리 중 ${count(inProgress)}`,
+      tone: open > 0 ? 'in-progress' : undefined, quiet: !open, chartValue: inProgress, chartTotal: open },
+    { title: '장기 미처리', value: count(overdue3Days), detail: `3일 초과, 기한 지남 ${count(pastDue)}`,
+      tone: overdue3Days > 0 ? 'suspect' : undefined, quiet: !overdue3Days, chartValue: overdue3Days, chartTotal: open },
+    { title: `${day} 판정`, value: count(judged), detail: `정상 ${count(judgedNormal)}, 이상 ${count(judgedSuspicious)}`,
+      tone: judged > 0 ? 'done' : undefined, quiet: !judged, chartValue: judged, chartTotal: judged + open },
+  ];
+  return <TodayMetricCards items={items} dataSource={dataSource} date={date} asOfDate={asOfDate} className="dashboard-today-metrics-four" />;
+}
+
+const personalStages = ['배정 업무', '착수', '판정'];
 const historyClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short',
 });
@@ -258,6 +281,9 @@ export function PreviewDashboard({ mine, data, appearance }) {
     : <DashboardBoardSkeleton showTitle={mine} />;
   const boardEntries = rows?.length ? [caseCsvDownloadEntry('업무 상태 보드', 'work-board', rows)] : [];
   return <Box className="preview-dashboard" data-mine={mine}>
+    {mine && data.personalSnapshot && <DashboardFocusGrid className="dashboard-focus-grid dashboard-personal-today">
+      <PersonalTodaySummary snapshot={data.personalSnapshot} dataSource={data.dataSource} asOfDate={data.asOfDate} />
+    </DashboardFocusGrid>}
     {mine ?<PersonalDashboardOverview recommendation={summary}>
       <PersonalInvestigation data={data} reduced={appearance.reduced} />
       <WorkHistoryPanel title="내 담당 변경 기록" entries={data.workHistory?.assignments} empty="담당자가 바뀐 기록이 없습니다."
