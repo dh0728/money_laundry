@@ -59,6 +59,30 @@ test('personal overdue counts start after day three and retain the Alert and Epi
   expect(data.hourly.reduce((total, row) => total + row.overdue, 0)).toBe(data.overdue);
 });
 
+test('personal today counts only my independent work at the business day, whatever the selected range', async () => {
+  const { liveDashboardResponse } = await import('./live-dashboard.js');
+  const created = '2023-09-06T01:00:00Z';
+  const unread = { ...alert, code: 'A-unread', status: '처리 전', unread: true, elapsed: 1, createdAt: created };
+  const late = { ...alert, code: 'A-late', elapsed: 4, reviewDueOn: '2023-09-07', createdAt: created };
+  const dueToday = { ...alert, code: 'A-due-today', elapsed: 0, reviewDueOn: '2023-09-08', createdAt: created };
+  const member = { ...alert, code: 'A-member', elapsed: 9, unread: true, status: '처리 전', createdAt: created };
+  const episode = { ...alert, kind: 'Episode', code: 'E-mine', elapsed: 2, linkedAlertCodes: [member.code], createdAt: created };
+  const judgedNormal = { ...alert, code: 'A-normal', open: false, status: '처리 완료', verdict: 'normal',
+    createdAt: created, completedAt: '2023-09-08T01:00:00Z' };
+  const judgedAbnormal = { ...judgedNormal, code: 'E-abnormal', kind: 'Episode', verdict: 'abnormal', linkedAlertCodes: [] };
+  const judgedYesterday = { ...judgedNormal, code: 'A-yesterday', completedAt: '2023-09-07T01:00:00Z' };
+  const future = { ...alert, code: 'A-future', createdAt: '2023-09-08T10:00:00Z' };
+  const mine = [unread, late, dueToday, member, episode, judgedNormal, judgedAbnormal, judgedYesterday, future];
+  const range = { from: day('2023-09-01'), to: day('2023-09-02') };
+  const data = await liveDashboardResponse({ ...source, cases: [...mine, other], mine }, { mine: true, range });
+
+  expect(data.personalSnapshot).toEqual({
+    date: '2023-09-08', unread: 1, pending: 1, inProgress: 3, overdue3Days: 1, pastDue: 1,
+    judged: 2, judgedNormal: 1, judgedSuspicious: 1,
+  });
+  expect((await liveDashboardResponse(source, {})).personalSnapshot).toBeUndefined();
+});
+
 test('institution workload counts independent Alerts and Episodes once per assignment', async () => {
   const { liveDashboardResponse } = await import('./live-dashboard.js');
   const first = { ...alert, assigneeId: 11, assigneeName: '분석가 A', assignedAt: '2023-09-06T06:00:00Z' };

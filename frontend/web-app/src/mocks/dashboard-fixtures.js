@@ -10,7 +10,8 @@ import { fixtureCompletionTime } from './verdict-fixtures.js';
 import { dashboardDays, sampleEpisodeAlertCodes, samplePeriod } from './dashboard-record-codes.js';
 import { modelRiskBand, modelRiskLabels } from '../features/settings/model-risk-settings.js';
 import { isOverdueCaseAge } from '../features/investigation/case-age.js';
-import { alertEvidenceCodes, caseLifecycleByDay, dashboardDateKey as dateKey, investigationDashboard } from '../features/dashboard/dashboard-investigation.js';
+import { alertEvidenceCodes, caseLifecycleByDay, dashboardDateKey as dateKey, investigationDashboard,
+  personalWorkSnapshot } from '../features/dashboard/dashboard-investigation.js';
 
 export { dashboardRecordCodes, samplePeriod } from './dashboard-record-codes.js';
 export const dashboardPeriodEnd = new Date(`${samplePeriod[1]}T00:00:00`);
@@ -306,6 +307,7 @@ export function dashboardFixtureResponse(source, { mine, rows, population, range
       assignmentRows: completedPopulation, businessAt: mine ? undefined : businessAt, todayDetection,
       roster: mine ? undefined : previewAnalysts.map(person => ({ id: person.username, name: person.name })),
     }),
+    ...(mine && { personalSnapshot: personalWorkSnapshot(source.cases, source.mine, source.businessAt ?? businessAt) }),
     sort,
   };
 }

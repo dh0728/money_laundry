@@ -438,10 +438,10 @@
 }
 .dashboard-metric p { color: var(--muted-text); font-size: var(--aml-type-caption-size) }
 .dashboard-metric-reading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--aml-space-4) }
-.dashboard-institution-relations [data-kpi-tone="suspect"] { --dashboard-metric-ink: var(--chart-suspect) }
-.dashboard-institution-relations [data-kpi-tone="pending"] { --dashboard-metric-ink: var(--status-pending-accent) }
-.dashboard-institution-relations [data-kpi-tone="in-progress"] { --dashboard-metric-ink: var(--review-status-inProgress-accent) }
-.dashboard-institution-relations [data-kpi-tone="done"] { --dashboard-metric-ink: var(--review-status-done-accent) }
+:is(.dashboard-institution-relations, .dashboard-personal-today) [data-kpi-tone="suspect"] { --dashboard-metric-ink: var(--chart-suspect) }
+:is(.dashboard-institution-relations, .dashboard-personal-today) [data-kpi-tone="pending"] { --dashboard-metric-ink: var(--status-pending-accent) }
+:is(.dashboard-institution-relations, .dashboard-personal-today) [data-kpi-tone="in-progress"] { --dashboard-metric-ink: var(--review-status-inProgress-accent) }
+:is(.dashboard-institution-relations, .dashboard-personal-today) [data-kpi-tone="done"] { --dashboard-metric-ink: var(--review-status-done-accent) }
 .dashboard-metric-value {
   color: var(--dashboard-metric-ink, inherit);
   font-size: var(--metric-value-size);

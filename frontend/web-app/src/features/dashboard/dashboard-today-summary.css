@@ -40,3 +40,13 @@
   .dashboard-today-metrics > :nth-child(n + 4) { grid-column: auto }
   .dashboard-today-metrics > :last-child { grid-column: 1 / -1 }
 }
+/* 개인 대시보드는 네 장이라 좁아지면 2장 + 2장으로 둔다. */
+@media (width < 68rem) {
+  .dashboard-today-metrics-four > *,
+  .dashboard-today-metrics-four > :nth-child(n + 4) { grid-column: span 3 }
+}
+@media (width < 660px) {
+  .dashboard-today-metrics-four > *,
+  .dashboard-today-metrics-four > :nth-child(n + 4),
+  .dashboard-today-metrics-four > :last-child { grid-column: auto }
+}

@@ -108,6 +108,40 @@ function currentWorkSnapshot(allCases, isIndependentWork, businessAt, detection)
   return snapshot;
 }
 
+const dueDateKey = row => /^\d{4}-\d{2}-\d{2}/.test(row.reviewDueOn ?? '') ? row.reviewDueOn.slice(0, 10) : undefined;
+
+/**
+ * 개인 대시보드의 "오늘 할 일". 로그인한 사람이 담당한 업무(mineRows)만 센다.
+ * 전체 대시보드와 같이 Episode에 묶인 Alert는 따로 세지 않고 Episode 한 건으로 본다.
+ */
+export function personalWorkSnapshot(allCases, mineRows, businessAt) {
+  const date = dashboardBusinessDate(businessAt);
+  if (!date) return undefined;
+  const asOf = Date.parse(businessAt);
+  const episodeAlerts = new Set(allCases.filter(row => row.kind === 'Episode').flatMap(row => row.linkedAlertCodes ?? []));
+  const isIndependentWork = row => row.kind === 'Episode' || (row.kind === 'Alert' && !row.episodeCode && !episodeAlerts.has(row.code));
+  const snapshot = { date, unread: 0, pending: 0, inProgress: 0, overdue3Days: 0, pastDue: 0,
+    judged: 0, judgedNormal: 0, judgedSuspicious: 0 };
+  for (const row of mineRows) {
+    if (!isIndependentWork(row) || Date.parse(row.createdAt) > asOf) continue;
+    if (row.open) {
+      if (row.status === '처리 중') snapshot.inProgress++;
+      else snapshot.pending++;
+      if (row.unread) snapshot.unread++;
+      if (hasElapsedDays(row) && isOverdueCaseAge(row.elapsed)) snapshot.overdue3Days++;
+      const due = dueDateKey(row);
+      if (due && due < date) snapshot.pastDue++;
+      continue;
+    }
+    const completed = Date.parse(row.completedAt);
+    if (!(completed <= asOf && dashboardBusinessDate(row.completedAt) === date)) continue;
+    snapshot.judged++;
+    if (row.verdict === 'normal') snapshot.judgedNormal++;
+    else if (row.verdict === 'abnormal') snapshot.judgedSuspicious++;
+  }
+  return snapshot;
+}
+
 export function investigationDashboard(allCases, cases, dates, { assignmentRows = cases, roster, businessAt, todayDetection = null } = {}) {
   const episodes = new Map(allCases.filter(row => row.kind === 'Episode').map(row => [row.code, row]));
   const episodeByAlert = new Map();
