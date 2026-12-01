@@ -6,7 +6,7 @@ import CountUp from '../../components/react-bits/CountUp';
 import { CaseProgressBoard } from '../investigation/preview-case-card';
 import {
   BenchmarkAnalyticsSkeleton, DashboardAnalyticsSkeleton, DashboardBoardSkeleton,
-  DashboardFocusGrid, DashboardMetricGrid, PersonalDashboardOverview,
+  DashboardFocusGrid, DashboardMetricGrid, LoadingRecommendation, PersonalDashboardOverview,
 } from './dashboard-layout';
 import { ibmLaundering, ibmTotal } from '../investigation/ibm-hi-small-aggregate';
 import { benchmarkDashboardMetrics } from './benchmark-dashboard-metrics';
@@ -273,10 +273,13 @@ export function PreviewDashboard({ mine, data, appearance }) {
   });
   // 전체 대시보드는 서비스 모드에서 AI 요약(종합 위험지수)을 쓰고, 없거나 실패하면 기존 "분석 추천"을 쓴다.
   // AI 요약은 지금 시점 것만 있어서, 지난 기준일(data.asOfDate)을 볼 때는 읽지 않고 "분석 추천"을 쓴다.
+  // 읽는 동안에는 빈 자리 표시를 둔다. "분석 추천"을 먼저 그리면 응답이 올 때 카드가 바뀌어 보인다.
   const ai = useDashboardAiSummary(!mine && !data.asOfDate && import.meta.env.VITE_API_MODE === 'live');
-  const summary = ai.status === 'ready' && ai.summary.index.score != null
-    ? <DashboardAiSummary summary={ai.summary} reduced={appearance.reduced} />
-    : <DashboardSummary trail={data.accountRecommendation} reduced={appearance.reduced} showContext={!mine} />;
+  const summary = ai.status === 'loading'
+    ? <LoadingRecommendation reduced={appearance.reduced} status="AI 요약 불러오는 중" />
+    : ai.status === 'ready' && ai.summary.index.score != null
+      ? <DashboardAiSummary summary={ai.summary} reduced={appearance.reduced} />
+      : <DashboardSummary trail={data.accountRecommendation} reduced={appearance.reduced} showContext={!mine} />;
   const board = rows ? <WorkBoard rows={rows} mine={mine} sort={data.sort} appearance={appearance} />
     : <DashboardBoardSkeleton showTitle={mine} />;
   const boardEntries = rows?.length ? [caseCsvDownloadEntry('업무 상태 보드', 'work-board', rows)] : [];
