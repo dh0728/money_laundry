@@ -1,6 +1,7 @@
 package com.moneylaundry.api.review;
 
 import java.security.Principal;
+import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -15,6 +16,18 @@ public class ReviewController {
   @GetMapping("/review/board")
   public Object board() {
     return reviews.board();
+  }
+
+  /** 화면이 자기 동작 뒤 바뀐 Alert·Episode만 다시 받는다. board와 같은 모양에 missingIds가 붙는다. */
+  @GetMapping("/review/board/cases")
+  public Object boardCases(@RequestParam List<Long> ids) {
+    return reviews.boardCases(ids);
+  }
+
+  /** board에 보이는 값의 표식. 화면은 이것만 자주 묻고 바뀌었을 때만 board를 받는다. */
+  @GetMapping("/review/board/version")
+  public Object boardVersion() {
+    return reviews.boardVersion();
   }
 
   @PostMapping("/review/cases/{id}/read")

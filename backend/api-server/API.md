@@ -354,7 +354,9 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 
 | 요청 | 입력 / 응답 |
 |---|---|
-| GET /api/v1/review/board | `{businessAt,cases,transactions,nextEpisodeId}`. 화면이 Alert·Episode 목록·카드·상세·대시보드 업무 지표를 이 응답 하나로 그린다 |
+| GET /api/v1/review/board | `{businessAt,cases,transactions,version,nextEpisodeId}`. 화면이 Alert·Episode 목록·카드·상세·대시보드 업무 지표를 이 응답 하나로 그린다. `version`은 사건을 읽기 전에 잡은 board 표식이다 |
+| GET /api/v1/review/board/cases?ids=1,2 | `{businessAt,cases,transactions,missingIds}`. 화면이 자기 동작(거래 빼기·옮기기, Episode 편입·해제, 업무 요청) 뒤 바뀐 Alert·Episode만 다시 받는다. `cases`·`transactions`는 board와 같은 모양으로 요청한 사건과 그 소속·편집 거래만 담는다. board에 없는 번호(공개 전, 다른 Alert에 병합)는 `missingIds`. 번호 1~200개, 새 Episode 번호는 잡지 않는다 |
+| GET /api/v1/review/board/version | `{version}`. board에 보이는 값(사건 상태·결과·담당·열람·착수·완료·기한·구성 버전·병합, Episode 연결, 현재 판정, 거래 빼기·옮기기 기록, 최신 분석 실행)의 표식. 화면은 15초마다 이것만 묻고 board의 `version`과 다를 때만 board를 받는다 |
 | POST /api/v1/review/cases/{caseId}/read | 담당자가 처음 열면 `read_at` 기록(열람 전 → 처리 전). 담당자가 아니면 변화 없음 |
 | POST /api/v1/review/cases/{caseId}/start | 담당자만. Alert를 처리 중으로 바꾼다 |
 | POST /api/v1/review/cases/{caseId}/judgment | `{verdict:NORMAL/SUSPICIOUS,reasonCategory:pattern/rule/normal-business/etc,evidence,observations,rationale}`. rationale 필수, evidence·observations 선택. 담당자만, Alert는 처리 중이어야 한다. 유효한 판정은 사건당 하나이며 저장과 함께 CLOSED(재검토로 다시 열린 사건은 새로 판정한다). 응답 `{id:"J-yyMMdd-NNNNNN",...}` |
