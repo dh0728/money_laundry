@@ -371,7 +371,7 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 | GET /api/v1/review/account-nodes | ids=가명 계좌 ID 목록. 원문 이름·계좌번호 제외 |
 | GET /api/v1/review/payment-formats | 원장에 존재하는 결제 수단 목록 |
 
-board의 사건 행은 `caseId,kind,status,outcome,assigneeId,assigneeName,assigneeUsername,dueOn,createdAt,assignedAt,closedAt,ageDays,readAt,reviewStartedAt,episodeId(Alert)/linkedAlertIds(Episode),pendingCount,sourceAlertIds,primaryTypes,summary,members,judgment,edits`다. 현재 거래는 뷰 `review.current_members`(공개 버전 거래 − `alert_tx_edits` + 옮겨 온 거래)로 계산한다. 거래 판정은 사건 판정(Alert 자신 또는 소속 Episode)을 따른다. reason은 4000자 이하다.
+board의 사건 행은 `caseId,kind,status,outcome,assigneeId,assigneeName,assigneeUsername,dueOn,createdAt,assignedAt,closedAt,ageDays,readAt,reviewStartedAt,episodeId(Alert)/linkedAlertIds·links(Episode),pendingCount,sourceAlertIds,primaryTypes,summary,members,judgment,edits`다. Episode의 links는 Alert 연결 기록 `[{action(TRANSFER/UNLINK/DISSOLVE),alertIds,reason,actor,at}]`이며 오래된 것부터 담는다. 첫 TRANSFER의 reason이 Episode를 만든 사유다. 현재 거래는 뷰 `review.current_members`(공개 버전 거래 − `alert_tx_edits` + 옮겨 온 거래)로 계산한다. 거래 판정은 사건 판정(Alert 자신 또는 소속 Episode)을 따른다. reason은 4000자 이하다.
 
 ### 업무 요청
 
