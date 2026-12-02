@@ -1,7 +1,7 @@
 import { glassDisplacementMap } from './glass-map.js';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
-const surfaceSelector = [
+export const surfaceSelector = [
   '.glass', '.screen-panel', '.screen-overlay', '.panel-material', '[data-glow-surface]',
   '.dashboard-metrics .magic-bento__card', '.workflow-bento .magic-bento__card',
   '[data-button-surface="floating"]', '.star-border',

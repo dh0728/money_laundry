@@ -1,6 +1,7 @@
 @layer theme, base, utilities;
 @import "../styles/preview-design-system.css";
 @import "../components/ui/table.css";
+@import "../styles/glisse-glass.css";
 
 :root {
   scrollbar-gutter: stable;

@@ -12,7 +12,7 @@ import { FilterTag, reviewStates, reviewStatusLabel, VerdictTag, verdictLabels }
 import { modelRiskBand, modelRiskLabels } from '../features/settings/model-risk-settings';
 import { createPageCsvZip, printWorkspace } from '../lib/page-export';
 import { downloadVisualizations, hasVisualizations } from '../lib/preview-visual-export.js';
-import JellyRadio from './react-bits/JellyRadio';
+import { SegmentedControl } from 'glisse';
 import { QueryCheck } from './selection-check';
 import { SearchField } from './search-field';
 import { FormDropdown, FormDropdownItem } from './form-dropdown';
@@ -325,9 +325,11 @@ export function visibleCaseRows(rows, query) {
 export { QueryCheck };
 
 export function QueryRadio({ items, label, value, onChange }) {
-  return <JellyRadio className="aml-density-radio" items={items} ariaLabel={label} value={value} onChange={onChange}
-    size="sm" gap="var(--aml-space-4)" radius="var(--aml-space-8)" chipColor="var(--glass-surface)" activeColor="var(--selection-surface)"
-    textColor="var(--text)" activeTextColor="var(--selection-ink)" />;
+  const segments = items.map(({ value: itemValue, label: text, icon }) => ({
+    value: itemValue, label: icon ? <>{icon}{text}</> : text,
+  }));
+  return <SegmentedControl className="aml-density-radio" aria-label={label} size="sm" items={segments}
+    value={value} onValueChange={onChange} />;
 }
 
 const presets = [
