@@ -16,8 +16,8 @@ import { reviewStatusLabels } from '../lib/review-status.js';
 import { csvDownloadEntry, inDateRange, QueryRadio, setupQueryControls, WorkspaceQueryDock } from '../components/query-controls.jsx';
 import { dashboardFixtureBoardPage, dashboardFixtureResponse, dashboardFixtures, dashboardPeriodEnd, dashboardRecordCodes } from '../mocks/dashboard-fixtures.js';
 import { personalWorkHistory } from '../features/dashboard/personal-work-history.js';
-import { liveCaseSignatures, liveCodes, liveLoadedAt, liveSource, liveSourceLoaded, loadLiveSource, markLiveJudged, markLiveReviewStarted, rebuildLiveSource,
-  resetLiveSource, serverIdFromCode } from '../features/investigation/live-data.js';
+import { liveBoardChanged, liveCaseSignatures, liveCodes, liveLoadedAt, liveSource, liveSourceLoaded, loadLiveSource, markLiveJudged,
+  markLiveReviewStarted, rebuildLiveSource, refreshLiveCases, resetLiveSource, serverIdFromCode } from '../features/investigation/live-data.js';
 import { changeLiveEpisode, editLiveTransactions, markLiveRead, saveLiveJudgment, startLiveReview } from '../features/investigation/live-actions.js';
 import { liveWorkRequests, liveWorkRequestsReady, loadLiveWorkRequests, readLiveWorkRequests, resetLiveWorkRequests, resolveLiveWorkRequest,
   sendLiveWorkRequest } from '../features/investigation/live-work-requests.js';
@@ -50,7 +50,7 @@ import { notificationRowTitle, ruleNotificationLink, RuleNotificationLink } from
 import { getModelRiskThresholds, loadLiveModelRiskThresholds } from '../features/settings/model-risk-settings.js';
 import { restoreWorkTabCodes, setWorkTabCodes } from './work-tab-state.js';
 import { startSessionKeepalive } from './session-keepalive.js';
-import { changedCaseCount, startLiveRefresh } from './live-refresh.js';
+import { changedCaseCount, liveChangeCheckMs, startLiveRefresh } from './live-refresh.js';
 import { setListMemoryKey } from './list-memory.js';
 import { benchmarkLedgerPath, dashboardRoute, initialDetail, isBenchmarkTransactionCode, isLedgerScreen, ledgerTableScreen, loginRoute, previewUrl, readPreviewRoute, validWorkCode } from './preview-route.js';
 import { appMotionPreference, appReducedMotion, systemReducedMotion } from '@/hooks/use-reduced-motion';
@@ -241,6 +241,13 @@ function renderLiveRefreshStatus() {
   button.setAttribute('aria-label', unshownLiveChanges
     ? `새로고침: 변경 ${unshownLiveChanges}건 반영`
     : `새로고침: ${receivedClock(shownLoadedAt ?? loadedAt)} 기준`);
+}
+
+// 서버가 동작을 거절하면(이미 처리 완료, 구성이 바뀜 등) 받아 둔 board 가 낡았을 수 있어 뒤에서 전체를 다시 받는다.
+// 지금 화면은 그대로 두고 바뀐 건수만 알린다.
+function refreshAfterRejection(result) {
+  void refreshLiveNow();
+  return result;
 }
 
 // 버튼: 화면 데이터를 새로 받고, 지금 화면을 새 데이터로 다시 그린다. 받는 동안에는 다시 눌러도 한 번만 받는다.
@@ -1094,13 +1101,16 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
     openRelationRequest: workRequestActor()?.role === 'STAFF' ? relation => openWorkRequest(undefined, relation) : undefined,
     saveEpisode: options => {
       if (serviceMode) {
+        // 편입·해제는 그 Episode와 Alert만 다시 받는다. 새 Episode는 다음에 만들 번호(board의 nextEpisodeId)를 새로 받아야 해서 board 전체를 받는다.
+        const changed = () => options.episodeCode
+          ? refreshLiveCases([options.episodeCode, ...options.alertCodes].map(serverIdFromCode)) : loadLiveSource();
         return changeLiveEpisode(options).then(result => result.ok
-          ? loadLiveSource().then(() => {
+          ? changed().then(() => {
             dashboardSource = caseSource(groups);
             // 만들거나 Alert를 넣은 Episode는 조사 중인 업무라 Episode 묶음에 고정한다.
             if (result.code) addWorkTab(result.code);
             return result;
-          }) : result);
+          }) : refreshAfterRejection(result));
       }
       const result = changePreviewEpisode({ ...options, cases: dashboardSource.cases, user: currentPreviewUser() });
       if (result.ok) dashboardSource = dashboardFixtures(groups);
@@ -1131,8 +1141,13 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
       if (serviceMode) {
         const mounted = mountedWorkflows;
         const find = wanted => dashboardSource.cases.find(item => item.code === wanted);
-        return editLiveTransactions(find(code), transactionCodes, targetCode ? find(targetCode) : undefined, reason)
-          .then(result => result.ok ? loadLiveSource().then(() => mountedWorkflows === mounted ? applied(result) : result) : result);
+        const sourceRow = find(code);
+        const targetRow = targetCode ? find(targetCode) : undefined;
+        // 거래를 뺀 Alert와 받은 Alert만 다시 받는다.
+        return editLiveTransactions(sourceRow, transactionCodes, targetRow, reason)
+          .then(result => result.ok
+            ? refreshLiveCases([sourceRow.caseId, targetRow?.caseId]).then(() => mountedWorkflows === mounted ? applied(result) : result)
+            : refreshAfterRejection(result));
       }
       return applied(editPreviewAlertTransactions({
         cases: dashboardSource.cases, sourceCode: code, targetCode, transactionCodes, reason, user: currentPreviewUser(),
@@ -1655,9 +1670,10 @@ function workRequestActor() {
 // 서비스 모드는 서버의 요청을, 프리뷰는 이 탭에 저장한 요청을 쓴다.
 const workRequests = actor => serviceMode ? (actor ? liveWorkRequests() : []) : previewWorkRequests(actor);
 const readWorkRequests = (actor, ids) => (serviceMode ? readLiveWorkRequests : readPreviewWorkRequests)(actor, ids);
-// 서버가 요청을 받았으면 바뀐 업무와 요청 목록을 다시 받아 온다.
-const afterLiveWorkRequest = (result, apply) => result.then(settled => settled.ok
-  ? Promise.all([loadLiveSource(), loadLiveWorkRequests()]).then(() => { apply(); return settled; }, () => settled) : settled);
+// 서버가 요청을 받았으면 그 요청이 걸린 업무와 요청 목록을 다시 받아 온다.
+const afterLiveWorkRequest = (result, apply, caseId) => result.then(settled => settled.ok
+  ? Promise.all([refreshLiveCases([caseId]), loadLiveWorkRequests()]).then(() => { apply(); return settled; }, () => settled)
+  : refreshAfterRejection(settled));
 
 function requestCaseData() {
   if (serviceMode) return liveSource().cases;
@@ -1688,7 +1704,7 @@ function openWorkRequest(item, relation) {
             applyWorkRequestChange();
             showDetail(workRequests(actor).find(request => request.id === item.id));
           };
-          if (serviceMode) return afterLiveWorkRequest(resolveLiveWorkRequest(options), applied);
+          if (serviceMode) return afterLiveWorkRequest(resolveLiveWorkRequest(options), applied, item.caseId);
           const result = resolvePreviewWorkRequest({ ...options, actor: workRequestActor(), cases: requestCaseData() });
           if (result.ok) applied();
           return result;
@@ -1710,7 +1726,11 @@ function openWorkRequest(item, relation) {
           } else applyWorkRequestChange();
           document.dispatchEvent(new CustomEvent('aml:notice', { detail: { title: serviceMode ? '요청 전송' : 'Sample 요청 전송', status: 'done' } }));
         };
-        if (serviceMode) return afterLiveWorkRequest(sendLiveWorkRequest({ ...options, cases: requestCaseData() }), sent);
+        if (serviceMode) {
+          const cases = requestCaseData();
+          return afterLiveWorkRequest(sendLiveWorkRequest({ ...options, cases }), sent,
+            cases.find(row => row.code === options.code)?.caseId);
+        }
         const result = sendPreviewWorkRequest({ ...options, actor: workRequestActor(), cases: requestCaseData() });
         if (result.ok) sent();
         return result;
@@ -2452,8 +2472,9 @@ if (serviceMode) {
       throw error;
     }),
   });
-  // 다른 사람이 처리한 결과·새 Alert가 보이게 board 를 주기적으로 다시 받는다(live-refresh.js).
-  const liveRefresh = startLiveRefresh({ isActive: () => signedIn && liveSourceLoaded(), refresh: refreshLiveBoard });
+  // 다른 사람이 처리한 결과·새 Alert가 보이게, 짧은 간격으로 board 표식만 묻고 바뀌었을 때만 board 를 다시 받는다(live-refresh.js).
+  const liveRefresh = startLiveRefresh({ isActive: () => signedIn && liveSourceLoaded(), refresh: refreshLiveBoard,
+    changed: liveBoardChanged, intervalMs: liveChangeCheckMs });
   refreshLiveNow = liveRefresh.refreshNow;
   byId('live-refresh')?.addEventListener('click', applyLiveRefresh);
   // 서버 세션을 확인하기 전에는 로그인 화면 대신 준비 화면을 보여준다.
