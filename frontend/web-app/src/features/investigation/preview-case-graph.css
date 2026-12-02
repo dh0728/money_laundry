@@ -23,6 +23,7 @@
   flex-wrap: wrap;
   gap: var(--aml-space-8);
 }
+.preview-related-search { margin-block-start: var(--workspace-gap) }
 .related-bundle-notice:empty { display: none }
 .related-bundle-notice:not(:empty) { margin-block: var(--workspace-gap) }
 .preview-related-cases > ul {
@@ -365,6 +366,13 @@
 .preview-evidence-canvas {
   width: 100%;
   height: var(--preview-graph-height);
+}
+/* 그래프 설정을 펼치면 같은 칸에 있는 설정 패널 높이만큼 칸이 늘어난다. 그래프 면도 그 칸을 끝까지 채워, 아래에 그려지지 않는 빈 띠가 남지 않게 한다.
+   contain: size 는 그래프 면이 안의 캔버스 높이로 칸을 다시 밀어 올리지 않게 해서, 설정을 접으면 원래 높이로 돌아온다. */
+.preview-graph-center > .preview-evidence-canvas {
+  height: auto;
+  min-block-size: var(--preview-graph-height);
+  contain: size;
 }
 .preview-evidence-loading { display: grid; place-items: center; margin: 0; color: var(--muted-text) }
 .preview-owner-timeline { overflow: clip; touch-action: none; cursor: grab; user-select: none }

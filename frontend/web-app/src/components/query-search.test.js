@@ -28,3 +28,14 @@ it('여러 낱말은 모두 들어 있어야 맞는다', () => {
   expect(matchesSearch(['J-230908-000001', 'A-230916-002188', '오분석'], ' j-2309  오분석 ')).toBe(true);
   expect(matchesSearch(['J-230908-000001', '오분석'], 'j-2309 김조사')).toBe(false);
 });
+
+it('연관 후보 필터는 건수 구간으로 고르고, 연관 후보순은 건수로 정렬한다', () => {
+  const counted = [0, 2, 3, 7].map((candidateCount, index) => ({ ...rows[0], code: `A-230916-00000${index}`, candidateCount }));
+  const pick = (candidates, sort = '') => visibleCaseRows(counted, { ...query(''), candidates, sort }).map(row => row.candidateCount);
+  expect(pick([])).toEqual([0, 2, 3, 7]);
+  expect(pick(['none'])).toEqual([0]);
+  expect(pick(['some'])).toEqual([3]);
+  expect(pick(['few', 'many'])).toEqual([2, 7]);
+  expect(pick([], 'candidates')).toEqual([7, 3, 2, 0]);
+  expect(pick(['few', 'some'], 'candidates-asc')).toEqual([2, 3]);
+});

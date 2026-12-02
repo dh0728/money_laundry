@@ -22,6 +22,7 @@ const columns = [
   { name: '기간 · KST', value: row => timesFor(row.related)[0] },
 ];
 const measures = [
+  { name: '연관 후보', value: row => row.candidateCount ?? null },
   { name: '거래 건수', value: row => row.related.length },
   { name: '거래 금액', ...currencyColumn(row => row.amountByCurrency) },
 ];
@@ -82,7 +83,7 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
       </TableRow></TableHeader>
       <TableBody>
         {visibleRows.map(row => {
-          const { code, verdict, pattern, score, status, elapsed, open, related, relatedAccounts, linkedAlerts, amountByCurrency } = row;
+          const { code, verdict, pattern, score, status, elapsed, open, related, relatedAccounts, linkedAlerts, amountByCurrency, candidateCount } = row;
           const totals = Object.entries(amountByCurrency);
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined} {...recordRowProps}>
             <RecordIdCell code={code} />
@@ -97,6 +98,7 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
               <TableCell numeric>{linkedAlerts}건</TableCell>
               <TableCell numeric>{relatedAccounts}개</TableCell>
             </>}
+            <TableCell numeric>{Number.isFinite(candidateCount) ? `${candidateCount}건` : '—'}</TableCell>
             <TableCell numeric>{related.length}건</TableCell>
             <TableCell numeric stacked>
               {totals.length ? totals.map(([currency, amount]) => <Text as="span" key={currency}>{number.format(amount)} {currency}</Text>) : '미제공'}

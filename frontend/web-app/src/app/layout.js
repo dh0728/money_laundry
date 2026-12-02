@@ -616,7 +616,8 @@ function syncAppearance() {
   const theme = themeOptions.find(option => option.value === appearance.theme)?.value
     ?? (typeof appearance.dark === 'boolean' ? (appearance.dark ? 'dark' : 'light') : 'system');
   const dark = theme === 'dark' || (theme === 'system' && systemTheme.matches);
-  const { reduceMotion = systemReducedMotion?.matches ?? false, glassmorphism = true } = appearance;
+  // 리퀴드 글래스는 직접 켜기 전에는 꺼 둔다(버튼의 광택·안쪽 빛 없이 평평한 면). 설정에서 켠 사람은 그대로 켜진다.
+  const { reduceMotion = systemReducedMotion?.matches ?? false, glassmorphism = false } = appearance;
   const settings = { reduceMotion, glassmorphism };
   const { dataset } = document.documentElement;
   dataset.theme = dark ? 'dark' : 'light';
@@ -1229,7 +1230,7 @@ function showWorkspace(prefix, code = '', override = '', navigationMode = 'push'
   const component = byId('workspace').querySelector('[data-investigation-component]');
   const caseTable = byId('workspace').querySelector('[data-case-list-table]');
   if (caseTable) loadInvestigationView(caseTable,
-    { label: caseTable.dataset.caseListTable, kind: 'case-table', columns: groupPrefix === 'E' ? 13 : 11 },
+    { label: caseTable.dataset.caseListTable, kind: 'case-table', columns: groupPrefix === 'E' ? 14 : 12 },
     () => import('../features/investigation/preview-case-list-table.jsx'), ({ mountPreviewCaseTable }) => {
       dashboardSource ??= caseSource(groups);
       const caseRows = new Map(dashboardSource.cases.map(row => [row.code, row]));

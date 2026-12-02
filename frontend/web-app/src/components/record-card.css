@@ -58,6 +58,8 @@
   --divider: var(--record-card-divider);
 }
 [data-card-interactive]:has(.card-header-main:focus-visible) { outline-color: var(--focus-ring) }
+/* 눌러서 선택하는 카드에서 코드 링크는 카드와 다른 동작(상세 열기)이라, 링크에 초점이 가도 카드 테두리는 켜지 않는다. */
+[data-card-interactive][data-card-press="select"]:has(.card-header-main:focus-visible) { outline-color: transparent }
 /* RecordCard owns the surface and glow in both appearance modes. */
 .magic-bento__card:has([data-card-interactive]) {
   overflow: visible;

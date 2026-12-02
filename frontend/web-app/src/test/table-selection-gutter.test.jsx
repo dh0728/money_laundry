@@ -70,7 +70,7 @@ it('keeps investigation row selection keyed by ID when the result order and visi
     ...row, score: index ? 92 : 60, assigned: false, elapsed: 0, open: false, related: [], amountByCurrency: {},
   }));
   const { rerender } = render(<PreviewCaseTable title="조사 Alert" rows={rows} />);
-  const { table, controls } = getSelectableTable(screen, '조사 Alert', 10);
+  const { table, controls } = getSelectableTable(screen, '조사 Alert', 11);
   fireEvent.click(within(table).getByRole('button', { name: 'ID · 오름차순 정렬' }));
   fireEvent.click(within(table).getByRole('button', { name: 'ID · 내림차순 정렬' }));
 

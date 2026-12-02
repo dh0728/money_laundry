@@ -1,6 +1,8 @@
 // 기준일 대시보드: 받아 둔 업무 목록(board)을 "그 날짜를 마감한 시점"의 모습으로 되돌린다.
 // 서버는 지금 상태만 내려주므로, 생성·조사 시작·종결 시각으로 그때의 상태를 다시 계산한다.
 // 되돌리지 못하는 것: Alert가 Episode에 묶인 시점과 담당자가 바뀐 시점(기록이 없어 지금 상태로 보인다).
+import { applyCandidateCounts } from '../investigation/case-candidates.js';
+
 const dayMs = 86_400_000;
 const kstDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
 const kstMidnight = date => Date.parse(`${date}T00:00:00+09:00`);
@@ -66,6 +68,8 @@ export function sourceAsOf(source, date) {
   const kept = source.cases.filter(row => Date.parse(row.createdAt) <= asOf);
   const codes = new Set(kept.map(row => row.code));
   const cases = kept.map(row => caseAsOf(row, asOf, codes));
+  // 그날 없던 업무는 후보에서 빠지므로 남은 업무끼리 다시 센다.
+  applyCandidateCounts(cases);
   const byCode = new Map(cases.map(row => [row.code, row]));
   for (const row of cases) {
     if (!row.overlappingAlerts) continue;
