@@ -10,6 +10,8 @@ const kstParts = new Intl.DateTimeFormat('sv-SE', {
 const kstTimestamp = iso => kstParts.format(new Date(iso)).replace(',', '');
 const stamp = iso => kstTimestamp(iso).slice(2, 10).replaceAll('-', '');
 const verdicts = { NORMAL: 'normal', SUSPICIOUS: 'abnormal' };
+// 사람 판정 없이 종결된 사유. 판정 전으로만 보이면 안 되는 두 가지에 이름을 붙인다.
+const closures = { SCOPE_CLEARED: 'scopeCleared', DISSOLVED: 'dissolved' };
 const empty = { transactions: [], cases: [], mine: [], businessAt: undefined };
 let board;
 let source;
@@ -83,9 +85,13 @@ function caseStatus(item) {
   return item.kind === 'EPISODE' || item.reviewStartedAt ? '처리 중' : '처리 전';
 }
 
-function caseRow(item, transactions, userId, codes) {
+function caseRow(item, transactions, userId, codes, episodes) {
   const code = caseCode(item);
-  const status = caseStatus(item);
+  // Episode로 보낸 Alert(TRANSFERRED)는 소속 Episode를 따른다. 열려 있으면 처리 중·판정 전, 종결됐으면 처리 완료와 그 판정이다.
+  // 대시보드 업무 현황(dashboard-investigation.js)과 같은 규칙이다. 소속 Episode를 못 찾으면 Alert 자신의 값을 쓴다.
+  const episode = item.outcome === 'TRANSFERRED' ? episodes.get(item.episodeId) : undefined;
+  const lead = episode ?? item;
+  const status = caseStatus(lead);
   const transactionCodes = ids => ids.flatMap(id => transactions.get(id)?.code ?? []);
   const related = item.members.flatMap(member => {
     const record = transactions.get(member.txId);
@@ -98,10 +104,11 @@ function caseRow(item, transactions, userId, codes) {
   const assigned = item.assigneeId === userId;
   return {
     code, kind: item.kind === 'EPISODE' ? 'Episode' : 'Alert',
-    verdict: verdicts[item.outcome] ?? 'unjudged', status, assigned, open: item.status === 'OPEN',
+    verdict: verdicts[lead.outcome] ?? 'unjudged', status, assigned, open: item.status === 'OPEN',
+    ...(closures[item.outcome] && { closure: closures[item.outcome] }),
     // 열람 여부는 서버가 기억한다. 방금 연 사건은 다시 받아 오기 전에도 읽은 것으로 보인다.
     unread: assigned && status === '처리 전' && !item.readAt && !wasPreviewCaseRead(code),
-    date: dateFromCode(code), createdAt, assignedAt: item.assignedAt, completedAt: item.closedAt ?? undefined,
+    date: dateFromCode(code), createdAt, assignedAt: item.assignedAt, completedAt: (episode?.status === 'CLOSED' ? episode : item).closedAt ?? undefined,
     reviewStartedAt: item.reviewStartedAt ?? undefined,
     hour: Number(kstTimestamp(createdAt).slice(11, 13)) - 9, elapsed: item.ageDays,
     score: Math.round((item.summary.riskScore ?? 0) * 100),
@@ -127,7 +134,8 @@ function build() {
   const userId = currentPreviewUser()?.id;
   const transactions = new Map(board.transactions.map(row => [row.txId, transactionRow(row)]));
   const codes = new Map(board.cases.map(item => [item.caseId, caseCode(item)]));
-  const cases = board.cases.map(item => caseRow(item, transactions, userId, codes));
+  const episodes = new Map(board.cases.filter(item => item.kind === 'EPISODE').map(item => [item.caseId, item]));
+  const cases = board.cases.map(item => caseRow(item, transactions, userId, codes, episodes));
   for (const row of cases) for (const record of row.related) {
     const shared = transactions.get(record.txId);
     if (record.verdict !== 'unjudged') shared.verdict = record.verdict;

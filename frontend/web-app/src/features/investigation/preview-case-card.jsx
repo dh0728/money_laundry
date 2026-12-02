@@ -124,7 +124,7 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
       className={opensRecord ? '' : 'card-header--code-link'} />
     <Box className="preview-case-card-body">
       <Box className="semantic-tag-group">
-        <VerdictTag verdict={verdict} />
+        <VerdictTag verdict={verdict} closure={row.closure} />
         {open && <CaseAgeTag days={elapsed} />}
         {showReviewStatus && <ReviewStatusTag status={status} />}
         <ModelScoreTag score={score} />

@@ -1,5 +1,6 @@
 import { accountTrailComparison, findAccountTrail } from './dashboard-recommendation.js';
 import { isOverdueCaseAge } from '../investigation/case-age.js';
+import { episodeFollowedStatus } from '../investigation/case-episode-follow.js';
 
 export const dashboardDateKey = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
   .map(value => String(value).padStart(2, '0')).join('-');
@@ -173,7 +174,7 @@ export function investigationDashboard(allCases, cases, dates, { assignmentRows 
 
     const episode = episodes.get(row.episodeCode) ?? episodeByAlert.get(row.code);
     const route = episode ? routes.episode : routes.individual;
-    const status = episode ? (episode.open ? 'inProgress' : 'done') : alertStatuses[row.status];
+    const status = alertStatuses[episode ? episodeFollowedStatus(episode) : row.status];
     statusByCode[row.code] = boardStatuses[status];
     if (episode) {
       linkedEpisodes.add(episode.code);

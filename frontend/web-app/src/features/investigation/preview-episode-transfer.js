@@ -1,5 +1,6 @@
 import { validWorkCode } from '../../app/preview-route.js';
 
+import { episodeFollowedStatus } from './case-episode-follow.js';
 import { applyPreviewJudgment } from './case-judgment-data.js';
 import { liveNextEpisodeCode } from './live-data.js';
 
@@ -232,12 +233,17 @@ export function applyPreviewEpisodeTransfers(cases, summarize) {
     byCode.set(record.code, applyPreviewJudgment({ ...parent, ...summarize(related), code: record.code, kind: 'Episode',
       related, linkedAlertCodes: alerts, linkedAlertCodesComplete: complete, episodeComment: record.comment,
       status: record.dissolved ? '처리 완료' : record.created ? '처리 중' : parent.status,
+      ...(record.dissolved && { closure: 'dissolved' }),
       open: !record.dissolved && (record.created || parent.open),
       unread: record.created ? false : parent.unread,
       completedAt: record.created ? null : parent.completedAt,
     }));
   }
-  return [...byCode.values()].map(row => memberships.has(row.code)
-    ? { ...row, open: false, unread: false, status: '처리 완료', episodeCode: memberships.get(row.code) }
-    : row);
+  // 묶인 Alert는 소속 Episode를 따른다. Episode가 열려 있으면 처리 중·판정 전이다.
+  return [...byCode.values()].map(row => {
+    const episode = byCode.get(memberships.get(row.code));
+    if (!episode) return row;
+    return { ...row, open: false, unread: false, status: episodeFollowedStatus(episode), verdict: episode.verdict,
+      episodeCode: episode.code };
+  });
 }

@@ -77,7 +77,14 @@ export const verdictLabels = {
   normal: '정상',
 };
 
-export function VerdictTag({ verdict }) {
+// 사람 판정 없이 종결된 사유. 판정 전으로 보이면 아직 판정할 일이 남은 것처럼 읽히므로 따로 이름을 붙인다.
+export const closureLabels = {
+  scopeCleared: '조사 범위 없음',
+  dissolved: 'Episode 해체',
+};
+
+export function VerdictTag({ verdict, closure }) {
+  if (verdict === 'unjudged' && closureLabels[closure]) return <StatusTag preset="neutral">{closureLabels[closure]}</StatusTag>;
   return <StatusTag className="semantic-tag--human-verdict" preset={verdict === 'unjudged' ? 'caution' : verdict}>
     {verdictLabels[verdict]}
   </StatusTag>;
