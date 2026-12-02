@@ -324,7 +324,9 @@ body:has(#sidebar:not([hidden])) .sidebar-chrome .drawer-chrome__primary > .butt
   line-height: var(--header-icon-size);
   font-weight: var(--aml-type-body-strong-weight);
   white-space: nowrap;
+  color: var(--text);
 }
+.brand-pill .aml-radar-symbol { color: var(--text); }
 .brand-pill {
   display: inline-flex;
   align-items: center;

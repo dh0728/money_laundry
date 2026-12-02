@@ -31,8 +31,10 @@
   --panel-glass-opacity: 94%;
 }
 
-/* 유리는 뒤에 비칠 것이 있어야 보인다. 단색 바탕 위에서는 굴절이 보이지 않으므로, 글라스 모드에서만 은은한 색 번짐을 바탕에 깐다. */
-:root[data-glass-engine="glisse"] body::before {
+/* 유리는 뒤에 비칠 것이 있어야 보인다. 단색 바탕에서는 굴절이 약해, 어두운 화면에서만 은은한 색 번짐을 깐다.
+   밝은 화면 바탕은 --canvas-surface(흰색)만 두고, 색 얼룩·그라디언트는 올리지 않는다. */
+:root.dark[data-glass-engine="glisse"] body::before,
+:root[data-theme="dark"][data-glass-engine="glisse"] body::before {
   --glisse-behind-layer: -1;
   --glisse-sky-spot: 60% 50% at 10% 12%;
   --glisse-violet-spot: 55% 45% at 92% 8%;
