@@ -11,6 +11,8 @@ const kstParts = new Intl.DateTimeFormat('sv-SE', {
 const kstTimestamp = iso => kstParts.format(new Date(iso)).replace(',', '');
 const stamp = iso => kstTimestamp(iso).slice(2, 10).replaceAll('-', '');
 const verdicts = { NORMAL: 'normal', SUSPICIOUS: 'abnormal' };
+// Episode의 Alert 연결 기록(board의 links)에서 서버 동작 이름을 화면 이름으로 바꾼다.
+const linkActions = { TRANSFER: 'link', UNLINK: 'unlink', DISSOLVE: 'dissolve' };
 const empty = { transactions: [], cases: [], mine: [], businessAt: undefined };
 let board;
 let source;
@@ -118,6 +120,11 @@ function caseRow(item, transactions, userId, codes) {
     assignee: item.assigneeUsername, reviewDueOn: item.dueOn ?? undefined,
     ...(item.episodeId && { episodeCode: codes.get(item.episodeId) }),
     ...(item.kind === 'EPISODE' && { linkedAlertCodes: item.linkedAlertIds.map(id => codes.get(id)), linkedAlertCodesComplete: true }),
+    // Episode를 묶고 풀 때 적은 사유. links를 주지 않는 예전 서버와도 맞게 없으면 빈 목록으로 둔다.
+    ...(item.kind === 'EPISODE' && { linkHistory: (item.links ?? []).map(link => ({
+      action: linkActions[link.action] ?? 'link', alertCodes: (link.alertIds ?? []).flatMap(id => codes.get(id) ?? []),
+      alertCount: link.alertIds?.length ?? 0, reason: link.reason, actor: link.actor, at: link.at,
+    })) }),
     ...(item.edits?.length && { membershipHistory: item.edits.map(edit => ({
       action: edit.action === 'MOVE' ? 'move' : 'remove', sourceCode: codes.get(edit.sourceAlertId),
       targetCode: edit.targetAlertId ? codes.get(edit.targetAlertId) : null,

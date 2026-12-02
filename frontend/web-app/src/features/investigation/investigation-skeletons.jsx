@@ -70,24 +70,23 @@ export function CaseOverviewSkeleton({ episode, perPanel, initialPanel }) {
         <Skeleton className="investigation-skeleton-tag" />
       </Box>
       {perPanel ? <PerPanelPlaceholder panel={initialPanel} /> : episode ? <>
-        <Box className="overview-top" data-episode-evidence>
-          <OverviewPlaceholder panel="composition" lines={4} />
+        <Box className="overview-band" data-overview-band="summary">
+          <OverviewSummary />
+          <OverviewPlaceholder panel="status" lines={3} />
+        </Box>
+        <Box className="overview-band" data-overview-band="members">
+          <OverviewPlaceholder panel="members" lines={3} />
+          <OverviewPlaceholder panel="candidates" lines={3} />
+        </Box>
+        <Box className="overview-band" data-overview-band="reasons">
+          <OverviewPlaceholder panel="detection" chart="score" />
+          <OverviewPlaceholder panel="rules" />
+          <OverviewPlaceholder panel="accounts" />
+        </Box>
+        <Box className="overview-band" data-overview-band="money">
           <OverviewPlaceholder panel="flow" chart="flow" />
-          <Stack className="overview-side">
-            <OverviewSummary />
-            <OverviewPlaceholder panel="accounts" />
-          </Stack>
-          <Stack className="overview-side">
-            <OverviewPlaceholder panel="history" />
-            <OverviewPlaceholder panel="judgment" />
-            <OverviewPlaceholder panel="rules" />
-          </Stack>
         </Box>
-        <Box className="overview-tiles">
-          <OverviewPlaceholder panel="detection" span={8} chart="score" />
-          <OverviewPlaceholder panel="distribution" span={4} chart="distribution" />
-          <OverviewTransactions />
-        </Box>
+        <OverviewTransactions />
       </> : <>
         <Box className="overview-band" data-overview-band="summary">
           <OverviewSummary />

@@ -21,7 +21,7 @@ import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag,
 import { TransactionEvidenceTable } from './preview-case-table';
 import { useCaseEvidenceSelection } from './case-evidence-selection';
 import { caseOverviewEvidence, episodeAlertEvidence, relatedJudgments } from './case-overview-evidence';
-import { graphRiskBand, isContextTransaction } from './case-graph-scope';
+import { graphRiskBand, isContextTransaction, sharedCaseEvidence } from './case-graph-scope';
 import { caseCandidates } from './case-candidates';
 import { modelRiskLabels } from '../settings/model-risk-settings';
 import { CaseRuleHits } from '../rules/case-rule-hits';
@@ -36,8 +36,10 @@ const kst = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', dateStyle
 const amount = record => `${number.format(record.amount)} ${record.currency}`;
 const reviewAssignee = caseAssigneeLabel;
 const caseTime = value => Number.isFinite(Date.parse(value)) ? kst.format(new Date(value)) : '';
-// Alert 개요의 근거 거래 표는 이만큼씩 나눠 보인다. 다 펼치면 표 아래가 화면 밖으로 밀린다.
+// 개요의 근거 거래 표는 이만큼씩 나눠 보인다. 다 펼치면 표 아래가 화면 밖으로 밀린다.
 const evidencePageSize = 20;
+// Episode 개요의 추가 후보 칸에 먼저 보이는 건수. 나머지는 관련 탭에서 본다.
+const candidatePreviewCount = 3;
 
 function EvidencePeriod({ records }) {
   if (!records.length) return '자료 없음';
@@ -398,7 +400,7 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       title: episode ? '근거 거래' : '씨앗 거래',
       details: <Text className="overview-note">{episode ? 'Episode에 연결된 고유 거래' : '근거 거래 전체'}</Text>,
       visualContent: <TransactionEvidenceTable title="근거 거래" transactions={records.toSorted((a, b) => (b.score ?? -1) - (a.score ?? -1))}
-        showScore selectionControl={evidenceSelection} pageSize={episode ? undefined : evidencePageSize} />,
+        showScore selectionControl={evidenceSelection} pageSize={evidencePageSize} />,
     },
     flow: {
       title: '돈의 흐름',
@@ -609,12 +611,21 @@ function AccountsOverviewTile({ panel, accounts, ownerCount }) {
   </OverviewTile>;
 }
 
+// 지금 주소에서 탭만 바꾼 주소. 개요에서 분석·관련 탭으로 넘기는 링크에 쓴다.
+function tabQuery(tab) {
+  const query = new URLSearchParams(location.search);
+  query.set('tab', tab);
+  query.delete('mode');
+  query.delete('panel');
+  return query;
+}
+
 // 개요 첫 줄 오른쪽 칸. 흩어져 있던 진행 상태·기한과, 이어서 볼 곳(연관 후보·과거 판단)을 한데 모은다.
 // 상태·담당자 태그는 바로 위 태그 줄에 있으므로 여기서는 다음에 할 일을 문장으로 적는다.
-function CaseStatusTile({ row, priorCount, cases }) {
+// candidates: 연관 후보 업무 목록(없으면 fallbackCount만 적는다). memberCount: Episode의 소속 Alert 수.
+function CaseStatusTile({ row, priorCount, candidates, fallbackCount, candidateLabel = '연관 후보', memberCount }) {
   // 연관 후보를 지금 상태로 나눈다. 같은 계좌가 이미 이상으로 판정됐는지가 첫 화면에서 보인다.
-  const candidates = cases ? caseCandidates(row, cases) : undefined;
-  const candidateCount = candidates?.length ?? row.candidateCount;
+  const candidateCount = candidates?.length ?? fallbackCount;
   const closed = candidates?.filter(item => !item.open) ?? [];
   const judged = verdict => closed.filter(item => item.verdict === verdict).length;
   const transferred = closed.filter(item => item.verdict === 'unjudged' && item.episodeCode).length;
@@ -623,10 +634,6 @@ function CaseStatusTile({ row, priorCount, cases }) {
     ['Episode 편입', transferred], ['그 밖의 종결', closed.length - judged('abnormal') - judged('normal') - transferred],
   ].filter(([, count]) => count > 0).map(([label, count]) => `${label} ${number.format(count)}`) : [];
   const edits = row.membershipHistory?.length ?? 0;
-  const relatedQuery = new URLSearchParams(location.search);
-  relatedQuery.set('tab', 'related');
-  relatedQuery.delete('mode');
-  relatedQuery.delete('panel');
   const started = row.status !== '처리 전';
   const next = !row.open ? undefined
     : row.assigned ? (started ? '조사 중입니다. 근거를 확인한 뒤 화면 아래 판정으로 결과를 남깁니다.'
@@ -645,9 +652,10 @@ function CaseStatusTile({ row, priorCount, cases }) {
       : <Text>처리가 끝난 업무입니다.</Text>)}
     {row.reviewDueOn && <Text>처리 기한 <Text as="time" dateTime={row.reviewDueOn}>{row.reviewDueOn}</Text></Text>}
     <Box as="ul" className="overview-fact-list">
+      {memberCount !== undefined && <Box as="li"><Text as="span">소속 Alert</Text><Text as="strong">{number.format(memberCount)}건</Text></Box>}
       {Number.isFinite(candidateCount) && <Box as="li">
-        <Text as="span">연관 후보</Text><Text as="strong">{number.format(candidateCount)}건</Text>
-        {candidateCount > 0 && <LinkTag href={`?${relatedQuery}`}>관련 탭에서 보기</LinkTag>}
+        <Text as="span">{candidateLabel}</Text><Text as="strong">{number.format(candidateCount)}건</Text>
+        {candidateCount > 0 && <LinkTag href={`?${tabQuery('related')}`}>관련 탭에서 보기</LinkTag>}
         {candidateStates.length > 0 && <TextParts className="overview-note overview-shared-target" items={candidateStates} />}
       </Box>}
       <Box as="li"><Text as="span">같은 계좌의 과거 판단</Text><Text as="strong">{number.format(priorCount)}건</Text></Box>
@@ -658,13 +666,13 @@ function CaseStatusTile({ row, priorCount, cases }) {
 
 // Alert 개요는 위에서부터 세 띠로 읽는다: 무엇이고 무엇을 할지(요약·할 일) → 왜 걸렸는지(모델 점수·룰 적중·과거 판단)
 // → 돈이 어떻게 움직였는지(자금 흐름·핵심 계좌·근거 거래). 근거 거래 표는 맨 아래에서 쪽으로 나눠 보인다.
-function AlertOverview({ panels, evidence, summary, row, cases }) {
+function AlertOverview({ panels, evidence, summary, row, cases, priorCount }) {
   const { accounts, ownerCount, lead } = evidence;
   const byId = new Map(panels.map(panel => [panel.id, panel]));
   return <>
     <Box className="overview-band" data-overview-band="summary">
       {summary}
-      <CaseStatusTile row={row} priorCount={byId.get('past').count ?? 0} cases={cases} />
+      <CaseStatusTile row={row} priorCount={priorCount} candidates={cases && caseCandidates(row, cases)} fallbackCount={row.candidateCount} />
     </Box>
     <Box className="overview-band" data-overview-band="reasons">
       <ScoreOverviewTile panel={byId.get('detection')} lead={lead} />
@@ -679,30 +687,90 @@ function AlertOverview({ panels, evidence, summary, row, cases }) {
   </>;
 }
 
-function EpisodeOverview({ panels, evidence, summary }) {
+// Episode가 묶은 Alert. Alert마다 패턴·최고 점수·이 Episode에 들어온 근거 거래 수를 한 줄에 적는다(많은 것부터).
+// 소속 Alert는 편입되며 모두 종결되므로 처리 상태는 적지 않는다.
+function EpisodeMembersTile({ relations, cases = [], history = [] }) {
+  const { members, complete, unresolved } = relations;
+  // 묶고 푼 기록. 맨 처음 묶을 때 적은 사유가 이 Episode를 만든 이유다.
+  const firstLink = history.findIndex(entry => entry.action === 'link');
+  const linkLabel = (entry, index) => entry.action === 'unlink' ? '연결 해제' : entry.action === 'dissolve' ? '해체'
+    : index === firstLink ? '묶은 사유' : '편입';
+  const byCode = new Map(cases.map(item => [item.code, item]));
+  const rows = members.toSorted((left, right) => (right.value ?? -1) - (left.value ?? -1) || left.code.localeCompare(right.code));
+  return <Panel data-overview-panel="members">
+    <SectionDownloadHeading>
+      소속 Alert{(complete || members.length > 0) && <CountTag count={members.length + (complete ? unresolved : 0)} />}
+    </SectionDownloadHeading>
+    {!complete && <Text tone="muted">{members.length ? '연결이 확인된 Alert만 표시' : '소속 Alert 정보 없음'}</Text>}
+    {unresolved > 0 && <Text tone="muted">식별할 수 없는 소속 Alert {unresolved}건</Text>}
+    {history.length > 0 && <Box as="ol" className="overview-fact-list" aria-label="Alert 연결 기록">
+      {history.map((entry, index) => <Box as="li" key={`${entry.at}-${index}`}>
+        <Text as="strong">{linkLabel(entry, index)}</Text><Text as="span">{entry.reason}</Text>
+        <TextParts className="overview-note overview-shared-target" items={[entry.actor,
+          entry.at && <Text as="time" dateTime={entry.at}>{kst.format(new Date(entry.at))} KST</Text>, `Alert ${number.format(entry.alertCount)}건`]} />
+      </Box>)}
+    </Box>}
+    {rows.length > 0 && <Box as="ul" className="overview-fact-list overview-member-list" tabIndex={0} aria-label="소속 Alert">
+      {rows.map(({ code, value }) => {
+        const alert = byCode.get(code);
+        return <Box as="li" key={code}>
+          <LinkTag code={code} />
+          {alert?.pattern && <PatternTag>{alert.pattern}</PatternTag>}
+          {Number.isFinite(alert?.score) && <ModelScoreTag score={alert.score} />}
+          <Text as="span">{value == null ? '근거 거래 미확인' : `근거 거래 ${number.format(value)}건`}</Text>
+        </Box>;
+      })}
+    </Box>}
+  </Panel>;
+}
+
+// 소속 Alert 밖에서 이 Episode와 거래·계좌를 함께 쓰는 Alert. 관련 탭의 후보 목록과 같은 순서(공통 거래 → 공통 계좌)로 앞의 몇 건만 보인다.
+function EpisodeCandidatesTile({ row, candidates = [] }) {
+  const ranked = candidates.map(candidate => {
+    const { transactions, accounts } = sharedCaseEvidence(row, candidate);
+    return { code: candidate.code, transactions: transactions.length, accounts: accounts.length };
+  }).sort((left, right) => right.transactions - left.transactions || right.accounts - left.accounts || left.code.localeCompare(right.code));
+  return <Panel data-overview-panel="candidates">
+    <SectionDownloadHeading>추가 후보 Alert<CountTag count={ranked.length} /></SectionDownloadHeading>
+    {ranked.length > 0 ? <>
+      <Text tone="muted">소속 Alert 밖에서 거래나 계좌를 함께 쓰는 Alert</Text>
+      <Box as="ul" className="overview-fact-list">
+        {ranked.slice(0, candidatePreviewCount).map(({ code, transactions, accounts }) => <Box as="li" key={code}>
+          <LinkTag code={code} />
+          <TextParts className="overview-note" items={[transactions > 0 && `거래 ${number.format(transactions)}건`, `계좌 ${number.format(accounts)}개 공유`]} />
+        </Box>)}
+      </Box>
+      <LinkTag href={`?${tabQuery('related')}`}>관련 탭에서 모두 보기</LinkTag>
+    </> : <Text className="overview-note">소속 Alert 밖에 거래나 계좌를 함께 쓰는 Alert가 없습니다.</Text>}
+  </Panel>;
+}
+
+// Episode 개요는 Alert 개요와 같은 순서에 '무엇을 묶었나' 띠가 하나 더 있다:
+// 요약·할 일 → 소속 Alert·추가 후보 → 모델 점수·룰 적중·핵심 계좌 → 자금 흐름 → 근거 거래 표.
+function EpisodeOverview({ panels, evidence, summary, row, cases, relations, priorCount }) {
   const { accounts, ownerCount, lead } = evidence;
   const byId = new Map(panels.map(panel => [panel.id, panel]));
-  const composition = byId.get('composition');
+  const members = new Set(relations.members.map(member => member.code));
+  const candidates = cases ? caseCandidates(row, cases).filter(item => !members.has(item.code)) : undefined;
   return <>
-    <Box className="overview-top" data-episode-evidence>
-      <OverviewTile panel={{ ...composition, count: undefined }} title="Alert 연결" />
+    <Box className="overview-band" data-overview-band="summary">
+      {summary}
+      <CaseStatusTile row={row} priorCount={priorCount} candidates={candidates} candidateLabel="추가 후보 Alert"
+        memberCount={relations.members.length} />
+    </Box>
+    <Box className="overview-band" data-overview-band="members">
+      <EpisodeMembersTile relations={relations} cases={cases} history={row.linkHistory} />
+      <EpisodeCandidatesTile row={row} candidates={candidates} />
+    </Box>
+    <Box className="overview-band" data-overview-band="reasons">
+      <ScoreOverviewTile panel={byId.get('detection')} lead={lead} />
+      <OverviewTile panel={byId.get('rules')} />
+      <AccountsOverviewTile panel={byId.get('accounts')} accounts={accounts} ownerCount={ownerCount} />
+    </Box>
+    <Box className="overview-band" data-overview-band="money">
       <FlowOverviewTile panel={byId.get('flow')} evidence={evidence} />
-      <Stack className="overview-side">
-        {summary}
-        <AccountsOverviewTile panel={byId.get('accounts')} accounts={accounts} ownerCount={ownerCount} />
-      </Stack>
-      <Stack className="overview-side">
-        <OverviewTile panel={byId.get('history')} />
-        <OverviewTile panel={byId.get('judgment')} />
-        <OverviewTile panel={byId.get('rules')} />
-      </Stack>
     </Box>
-    <Box className="overview-tiles">
-      <ScoreOverviewTile panel={{ ...byId.get('detection'), span: 8 }} lead={lead} />
-      <OverviewTile panel={{ ...composition, id: 'distribution', entries: composition.distributionEntries }}
-        title="근거 거래 구성" span={4}>{composition.distribution}</OverviewTile>
-      <Box data-overview-panel="transactions" data-overview-span="12">{byId.get('transactions').visualContent}</Box>
-    </Box>
+    <Box data-overview-panel="transactions">{byId.get('transactions').visualContent}</Box>
   </>;
 }
 
@@ -716,6 +784,7 @@ export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, h
   const representative = lead ?? records[0];
   const episode = row.kind === 'Episode';
   const relations = episode ? episodeAlertEvidence(row, records, reportData?.cases) : undefined;
+  const priorCount = relatedJudgments(history, row.code, evidence).length;
   const panels = buildPanels(row, evidence, history, activeRules, appearance.reduced,
     evidenceSelection && { selected, change: evidenceSelection.change }, relations, ruleHits);
   const window = episode ? 15 : 4;
@@ -751,7 +820,8 @@ export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, h
   return <Box className="preview-case-overview" data-per-panel={perPanel}>
     <CaseIdentity row={row} evidence={evidence} />
     {perPanel ? <PanelOverview panels={panels} initialPanel={initialPanel} paginationHost={paginationHost} />
-      : episode ? <EpisodeOverview panels={panels} evidence={evidence} summary={summary} />
-        : <AlertOverview panels={panels} evidence={evidence} summary={summary} row={row} cases={reportData?.cases} />}
+      : episode ? <EpisodeOverview panels={panels} evidence={evidence} summary={summary} row={row} cases={reportData?.cases}
+        relations={relations} priorCount={priorCount} />
+        : <AlertOverview panels={panels} evidence={evidence} summary={summary} row={row} cases={reportData?.cases} priorCount={priorCount} />}
   </Box>;
 }

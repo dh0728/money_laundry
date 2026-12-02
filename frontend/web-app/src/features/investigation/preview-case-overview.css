@@ -62,7 +62,9 @@
 @container case-overview (min-width: 56rem) {
   .overview-band { grid-template-columns: repeat(12, minmax(0, 1fr)) }
   .overview-band > * { grid-column: span 4 }
-  .overview-band > :is(.overview-ai-summary, [data-overview-panel="flow"]) { grid-column: span 8 }
+  .overview-band > :is(.overview-ai-summary, [data-overview-panel="flow"], [data-overview-panel="members"]) { grid-column: span 8 }
+  /* Episode 개요처럼 자금 흐름이 띠에 혼자 있으면 전체 폭을 쓴다. */
+  .overview-band > [data-overview-panel="flow"]:only-child { grid-column: 1 / -1 }
   /* 룰 적중과 과거 판단은 옆 모델 점수 칸 높이에 맞추고, 넘치는 내용은 칸 안에서 스크롤한다. */
   .overview-band[data-overview-band="reasons"] > :not([data-overview-panel="detection"]) { contain: size; overflow-y: auto }
   .overview-top { grid-template-columns: repeat(12, minmax(0, 1fr)) }
@@ -272,7 +274,9 @@
   padding: 0;
   list-style: none;
 }
-.overview-past-verdicts:focus-visible {
+/* 소속 Alert가 많으면 칸 안에서 스크롤한다. */
+.overview-member-list { max-block-size: var(--workspace-panel-max-height); overflow-y: auto }
+:is(.overview-past-verdicts, .overview-member-list):focus-visible {
   outline: var(--aml-stroke-focus) solid var(--focus-ring);
   outline-offset: var(--aml-space-2);
 }

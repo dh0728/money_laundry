@@ -210,7 +210,6 @@ function CaseDetail(path) {
   const overview = readOnly + BoxHTML('', 'data-workflow="case-overview"');
   if (type.includes('perpanel') || type.includes('readonly')) return overview;
   return overview +
-    (path.startsWith('episode') ? BoxHTML('', 'data-case-evidence="포함 거래"') : '') +
     (type === 'judge' ? overlay('판정') : '');
 }
 
