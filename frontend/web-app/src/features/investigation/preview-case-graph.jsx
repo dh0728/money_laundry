@@ -14,7 +14,8 @@ import { SquishSwitchControl } from '../../components/squish-switch';
 import { RangeInput } from '../../components/ui/input';
 import { currencyColumn, SortableTableHead, tableCount,
   useTableSelection, useTableSort, WorkflowTable } from '../../components/workflow-table';
-import { csvDownloadEntry, dateFromCode, inDateRange, LocalQueryTools, TableQueryTools, visibleCaseRows } from '../../components/query-controls';
+import { caseMatchesSearch, csvDownloadEntry, dateFromCode, inDateRange, LocalQueryTools, TableQueryTools, visibleCaseRows } from '../../components/query-controls';
+import { SearchField } from '../../components/search-field';
 import { ChartSectionDownload, SectionDownloadHeading } from '../../components/section-download';
 import { SankeyChart, SankeyLink, SankeyNode, SankeyTooltip } from '../../components/charts/charts/sankey';
 import { TooltipContent } from '../../components/charts/charts/tooltip/tooltip-content';
@@ -453,8 +454,12 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
   const [candidateQuery, setCandidateQuery] = useState();
   const candidatesByCode = useMemo(() => new Map(candidates.map(candidate => [candidate.record.code, candidate])), [candidates]);
   const candidateRows = useMemo(() => candidates.map(({ record }) => record), [candidates]);
-  const visibleCandidates = candidateQuery
+  // 후보 목록 위의 검색창. 필터·정렬을 거친 후보를 ID·탐지 유형·담당자로 한 번 더 추린다(목록 화면의 검색과 같은 기준).
+  const [candidateSearch, setCandidateSearch] = useState('');
+  const queriedCandidates = candidateQuery
     ? visibleCaseRows(candidateRows, candidateQuery).map(row => candidatesByCode.get(row.code)) : candidates;
+  const visibleCandidates = candidateSearch.trim()
+    ? queriedCandidates.filter(({ record }) => caseMatchesSearch(record, candidateSearch)) : queriedCandidates;
   const compared = useMemo(() => candidates.filter(({ record }) => candidateIds.has(record.code)).map(({ record }) => record),
     [candidates, candidateIds]);
   useLayoutEffect(() => {
@@ -656,6 +661,8 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
           <CountTag count={visibleCandidates.length} total={candidates.length} /></Heading>
         <LocalQueryTools relatedRows={candidateRows} onRelatedQuery={setCandidateQuery} />
       </Box>
+      {candidates.length > 0 && <SearchField variant="compact" className="preview-related-search" label="후보 검색"
+        placeholder="ID, 탐지 유형, 담당자 검색" value={candidateSearch} onChange={event => setCandidateSearch(event.target.value)} />}
       <Box className="related-bundle-notice" ref={bundleNoticeHost} />
       {compared.length > 0 && <Text className="preview-graph-scope-label" role="status">그래프에서 {compared.length}건 비교 중</Text>}
       {visibleCandidates.length ? <Box as="ul">{visibleCandidates.map(({ record, sharedTransactions, sharedAccounts }) =>
