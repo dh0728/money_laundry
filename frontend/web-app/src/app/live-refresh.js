@@ -1,14 +1,17 @@
-// 서비스 모드 화면 데이터(board)를 일정 간격으로 뒤에서 다시 받아, 다른 사람이 처리한 결과와 새 Alert를 보이게 한다.
-// 탭이 화면에 보이고 최근에 클릭·키 입력이 있었을 때만 받는다. 자리를 비운 탭은 받지 않는다.
+// 서비스 모드 화면 데이터(board)를 뒤에서 다시 받아, 다른 사람이 처리한 결과와 새 Alert를 보이게 한다.
+// 탭이 화면에 보이고 최근에 클릭·키 입력이 있었을 때만 확인한다. 자리를 비운 탭은 확인하지 않는다.
+// changed 를 주면 간격마다 그것만 묻고(서버의 board 표식, 가벼운 요청), 바뀌었을 때만 board 를 받는다.
 // 받은 데이터는 지금 화면을 바로 다시 그리지 않는다(보던 순서·스크롤이 바뀌지 않게). 바뀐 건수를 알려 주고,
-// 사용자가 [반영]을 누르거나 다른 화면으로 이동할 때 새 데이터로 그린다.
+// 사용자가 [반영]을 누르거나 다른 화면으로 이동할 때 새 데이터로 그린다. 새로고침 버튼은 묻지 않고 바로 받는다.
 export const liveRefreshIntervalMs = 60_000;
+// board 표식을 묻는 간격.
+export const liveChangeCheckMs = 15_000;
 // 마지막 입력 뒤 이 시간이 지나면 자리를 비운 것으로 보고 받지 않는다.
 export const liveRefreshIdleMs = 10 * 60_000;
 const checkEveryMs = 5_000;
 const activityEvents = ['pointerdown', 'keydown', 'wheel'];
 
-export function startLiveRefresh({ refresh, isActive, target = document, visible = () => document.visibilityState === 'visible',
+export function startLiveRefresh({ refresh, isActive, changed, target = document, visible = () => document.visibilityState === 'visible',
   now = () => Date.now(), intervalMs = liveRefreshIntervalMs, idleMs = liveRefreshIdleMs, checkMs = checkEveryMs }) {
   let lastActivity = now();
   let lastRefresh = now();
@@ -24,7 +27,8 @@ export function startLiveRefresh({ refresh, isActive, target = document, visible
     if (running || !isActive()) return running;
     if (!force && (!visible() || time - lastRefresh < intervalMs || time - lastActivity >= idleMs)) return undefined;
     lastRefresh = time;
-    running = Promise.resolve().then(refresh).catch(() => undefined).finally(() => { running = undefined; });
+    const work = force || !changed ? refresh : () => Promise.resolve(changed()).then(yes => yes ? refresh() : undefined);
+    running = Promise.resolve().then(work).catch(() => undefined).finally(() => { running = undefined; });
     return running;
   }
 

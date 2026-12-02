@@ -167,6 +167,55 @@ export function loadLiveSource() {
   return loading;
 }
 
+const createdOrder = (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.caseId - left.caseId;
+
+// Episode 와 그 Alert 는 판정·구성이 서로 이어져 있어(Alert 거래의 판정은 Episode 판정을 따른다) 함께 받는다.
+function relatedCaseIds(caseIds) {
+  const asked = new Set(caseIds.filter(Number.isSafeInteger));
+  const ids = new Set(asked);
+  const episodes = (board?.cases ?? []).filter(item => item.kind === 'EPISODE');
+  for (const item of board?.cases ?? []) if (asked.has(item.caseId) && item.episodeId) ids.add(item.episodeId);
+  for (const episode of episodes) {
+    const linked = episode.linkedAlertIds ?? [];
+    if (!ids.has(episode.caseId) && !linked.some(id => asked.has(id))) continue;
+    ids.add(episode.caseId);
+    for (const alertId of linked) ids.add(alertId);
+  }
+  return [...ids].sort((left, right) => left - right);
+}
+
+/**
+ * 내 동작(거래 빼기·옮기기, Episode 편입·해제, 업무 요청)으로 바뀐 사건만 다시 받아 받아 둔 board 에 끼운다.
+ * 다른 사람의 변경은 board 표식 확인(liveBoardChanged)으로 따로 받는다. 받아 둔 board 가 없으면 전체를 받는다.
+ */
+export async function refreshLiveCases(caseIds) {
+  // 동작 전에 출발한 전체 받기가 있으면 그 응답이 뒤늦게 덮지 않도록 먼저 끝내고 받는다.
+  if (loading) await loading.catch(() => undefined);
+  if (!board) return loadLiveSource();
+  const ids = relatedCaseIds(caseIds);
+  if (!ids.length) return liveSource();
+  const part = await getJson('/api/v1/review/board/cases', { ids: ids.join(',') });
+  if (!board) return liveSource();
+  const replaced = new Set([...part.missingIds, ...part.cases.map(item => item.caseId)]);
+  const transactions = new Map(board.transactions.map(row => [row.txId, row]));
+  for (const row of part.transactions) transactions.set(row.txId, row);
+  board = {
+    ...board, businessAt: part.businessAt,
+    cases: [...board.cases.filter(item => !replaced.has(item.caseId)), ...part.cases].sort(createdOrder),
+    transactions: [...transactions.values()].sort((left, right) => left.txId - right.txId),
+  };
+  applyLocalChanges();
+  source = build();
+  return source;
+}
+
+/** 서버의 board 표식이 받아 둔 board 와 다른지. 다르면 board 를 다시 받아야 한다. */
+export async function liveBoardChanged() {
+  if (!board) return true;
+  const { version } = await getJson('/api/v1/review/board/version');
+  return version !== board.version;
+}
+
 // 읽음 표시처럼 브라우저에만 있는 상태가 바뀌면 받은 응답으로 행을 다시 만든다.
 export function rebuildLiveSource() {
   if (board) source = build();

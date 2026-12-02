@@ -7,6 +7,7 @@ import { ActionButton } from './primary-button';
 import SpringCheck from './react-bits/SpringCheck';
 import { activateRecordCard } from './record-card';
 import { CountTag } from './semantic-tags';
+import { useQueryToolsNotice } from './query-tools-signal';
 import './table-frame.css';
 
 // 표도 카드처럼 행 아무 데나 누르면 첫 칸(행 머리)의 기록 링크를 연다. 체크박스·버튼·링크와 글자 선택은 그대로 둔다.
@@ -92,6 +93,8 @@ export function useTableSort(rows, scope) {
 export function SortableTableHead({ sorting, column, value, children, label = children, compare = compareValues,
   groupBy, description, className }) {
   const direction = sorting.active?.column === column ? sorting.active.direction : 0;
+  // 조회 도구가 이 열의 정렬을 조건 태그로 보이므로, 정렬이 바뀌거나 열이 생기고 사라질 때 알린다.
+  useQueryToolsNotice(direction);
   const current = direction === 1 ? 'ascending' : direction === -1 ? 'descending' : undefined;
   const next = direction === 1 ? '내림차순' : direction === -1 ? '기본 순서' : '오름차순';
   const SortIcon = direction === 1 ? ArrowUp : direction === -1 ? ArrowDown : ArrowUpDown;
@@ -187,6 +190,13 @@ function withSelectionColumn(children, selection) {
 
 export function WorkflowQueryHeading({ title, summary, tools = true }) {
   if (!title && !summary && !tools) return null;
+  return <QueryHeading title={title} summary={summary} tools={tools} />;
+}
+
+// 조회 도구는 제목 줄의 조건 태그 자리(data-table-query)와 도구 자리(data-table-tools)를 찾아 쓴다.
+// 제목 줄이 생기거나 사라지거나 도구 자리 유무가 바뀌면 조회 도구에 알린다.
+function QueryHeading({ title, summary, tools }) {
+  useQueryToolsNotice(tools === true ? 'slot' : tools ? 'own' : 'none');
   return <header className="data-table-heading">
     {title && <h2>{title}</h2>}
     {summary && <span className="data-table-summary" aria-live="polite" title={typeof summary === 'string' ? summary : undefined}>{summary}</span>}
