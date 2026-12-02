@@ -316,6 +316,13 @@ class ReviewWorkflowTests {
     assertThat(created.get("kind")).isEqualTo("EPISODE");
     assertThat(created.get("status")).isEqualTo("OPEN");
     assertThat(created.get("linkedAlertIds")).isEqualTo(List.of((int) a, (int) b));
+    // 묶을 때 적은 사유가 연결 기록으로 내려간다. Alert에는 연결 기록이 없다.
+    assertThat(rows(created.get("links")))
+        .extracting(l -> l.get("action"), l -> l.get("alertIds"), l -> l.get("reason"))
+        .containsExactly(tuple("TRANSFER", List.of((int) a, (int) b), "같은 자금 흐름"));
+    assertThat(rows(created.get("links")).getFirst().get("actor")).isNotNull();
+    assertThat(rows(created.get("links")).getFirst().get("at")).isNotNull();
+    assertThat(boardCase(a)).doesNotContainKey("links");
     // Episode 거래는 묶인 Alert의 남은 거래를 모은 것이다. 제외한 거래는 들어오지 않는다.
     assertThat(txIds(created)).containsExactly(2L, 3L, 11L, 12L, 13L);
     var transferred = boardCase(a);
@@ -339,6 +346,13 @@ class ReviewWorkflowTests {
         .andExpect(jsonPath("$.dissolved").value(false));
     assertThat(boardCase(c).get("status")).isEqualTo("OPEN");
     assertThat(boardCase(c).get("episodeId")).isNull();
+    // 편입과 연결 해제도 사유와 함께 순서대로 남는다.
+    assertThat(rows(boardCase(episode).get("links")))
+        .extracting(l -> l.get("action"), l -> l.get("alertIds"), l -> l.get("reason"))
+        .containsExactly(
+            tuple("TRANSFER", List.of((int) a, (int) b), "같은 자금 흐름"),
+            tuple("TRANSFER", List.of((int) c), "편입"),
+            tuple("UNLINK", List.of((int) c), "해제"));
 
     // 판정하면 묶인 Alert의 조사 대상 거래도 같은 판정을 따른다.
     send("/cases/" + episode + "/judgment", judgment("NORMAL")).andExpect(status().isOk());
