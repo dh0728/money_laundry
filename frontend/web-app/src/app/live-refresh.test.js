@@ -78,6 +78,24 @@ it('받다가 실패해도 다음 간격에 다시 받는다', async () => {
   expect(refresh).toHaveBeenCalledTimes(2);
 });
 
+it('표식을 주면 간격마다 표식만 묻고, 바뀌었을 때만 받는다. 버튼은 묻지 않고 바로 받는다', async () => {
+  const refresh = vi.fn();
+  let fresh = false;
+  const changed = vi.fn(() => Promise.resolve(fresh));
+  const handle = start(refresh, { changed, intervalMs: 15_000 });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(refresh).not.toHaveBeenCalled();
+  fresh = true;
+  click();
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  await handle.refreshNow();
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
+
 it('값이 바뀌거나 새로 생기거나 사라진 사건을 센다', () => {
   const before = new Map([['ALERT:1', 'OPEN'], ['ALERT:2', 'OPEN'], ['EPISODE:3', 'OPEN']]);
   const after = new Map([['ALERT:1', 'OPEN'], ['ALERT:2', 'CLOSED'], ['ALERT:4', 'OPEN']]);

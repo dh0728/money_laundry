@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { applyCandidateCounts, caseCandidateCounts } from './case-candidates';
+import { applyCandidateCounts, caseCandidateCounts, caseCandidates } from './case-candidates';
 import { sharedCaseEvidence } from './case-graph-scope';
 
 const transfer = (code, from, to) => ({ code, from: { code: from }, to: { code: to } });
@@ -23,6 +23,8 @@ const listed = active => cases.filter(record => {
 test('연관 후보 수는 관련 탭의 후보 목록 건수와 같다', () => {
   const counts = caseCandidateCounts(cases);
   expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(cases.map(row => [row.code, listed(row)])));
+  expect(Object.fromEntries(cases.map(row => [row.code, caseCandidates(row, cases).length]))).toEqual(Object.fromEntries(counts));
+  expect(caseCandidates(cases[2], cases).map(row => row.code)).toEqual(['A-2', 'E-1', 'E-2']);
   // 계좌 여러 개로 이어진 업무도 한 번만 세고, Episode의 후보에는 다른 Episode가 들어가지 않는다.
   expect(Object.fromEntries(counts)).toEqual({ 'A-1': 2, 'A-2': 3, 'A-3': 3, 'A-4': 0, 'A-5': 0, 'E-1': 3, 'E-2': 1 });
 });

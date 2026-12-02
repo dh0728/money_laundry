@@ -4,6 +4,7 @@ import GlideSelect from '../../components/react-bits/GlideSelect';
 import MagicBento from '../../components/react-bits/MagicBento';
 import { Panel } from '../../components/panel';
 import { SectionDownloadHeading } from '../../components/section-download';
+import { DashboardSortHost } from '../../components/query-controls';
 import { printWorkspace } from '../../lib/page-export';
 import { AISummaryPanel } from '../../components/ai-summary-panel';
 import { CaseProgressLanes } from '../investigation/preview-case-card';
@@ -22,7 +23,7 @@ export function DashboardMetricGrid({ items, appearance, loading = false }) {
 }
 
 // 정렬은 보드에만 적용된다. 조회 도구(query-controls)가 정렬 버튼을 이 자리로 옮겨 온다. 적용한 정렬은 버튼 글자로 보인다.
-const boardSortSlot = <Box className="query-bar" data-dashboard-sort-host />;
+const boardSortSlot = <DashboardSortHost />;
 
 function DashboardSectionGrid({ title, children, loading = false, downloadEntries = [], tools, ...props }) {
   const [expanded, setExpanded] = useState(true);
@@ -127,8 +128,11 @@ function LoadingMetric({ detail }) {
   </Box>;
 }
 
-function LoadingRecommendation({ reduced }) {
-  return <AISummaryPanel as="section" reduced={reduced} className="dashboard-priority-panel">
+// 요약 카드 자리의 빈 자리 표시. status 를 주면 카드 하나만 따로 읽는 중임을 화면 낭독기에 알린다.
+export function LoadingRecommendation({ reduced, status }) {
+  return <AISummaryPanel as="section" reduced={reduced} className="dashboard-priority-panel dashboard-loading"
+    aria-busy={status ? 'true' : undefined}>
+    {status && <Text as="span" className="visually-hidden" role="status">{status}</Text>}
     <Skeleton className="dashboard-loading-title" />
     <Stack>
       <Skeleton className="dashboard-loading-note" />

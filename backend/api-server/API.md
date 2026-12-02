@@ -263,7 +263,7 @@ FE는 동일 출처(`/api/...`)로 쿠키를 유지하여 호출한다. `X-Demo-
 - STRONG=이진 의심+패턴 있음, ATYPICAL=이진 의심+패턴 없음, PATTERN_ONLY=이진 정상+패턴 있음, WEAK=이진 정상+패턴 없음. 유형0은 패턴 없음. agreements 합이 분모이고0이면 데이터 없음이다. 누락 범주를 표시할 때0으로 채울 수 있다.
 - PIPELINE은 거래/모델·대상 거래일·업로드 집계를 같은 스냅샷에서 갱신한다. INVESTIGATION은 별도로 공개한다. 두 영역의 원본 반영 시각이 동일하다는 보장은 없다. 조회 중 원본 거래/점수/큰 근거 JSON 재계산은 하지 않지만, 준비된 집계의 선택기간 합산과 업무시각/72시간 조건 계산은 수행한다.
 
-`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners}]`, `types[{type,count}]`(type은 유형 이름), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
+`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners,linkedSuspicious}]`(linkedSuspicious는 그날 의심 거래 중 공개된 Alert의 현재 조사 대상 거래인 수, 요청 때 Alert 근거 거래에서 바로 센다), `types[{type,count}]`(type은 유형 이름), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
 
 ### 분리된 목록
 
@@ -354,7 +354,9 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 
 | 요청 | 입력 / 응답 |
 |---|---|
-| GET /api/v1/review/board | `{businessAt,cases,transactions,nextEpisodeId}`. 화면이 Alert·Episode 목록·카드·상세·대시보드 업무 지표를 이 응답 하나로 그린다 |
+| GET /api/v1/review/board | `{businessAt,cases,transactions,version,nextEpisodeId}`. 화면이 Alert·Episode 목록·카드·상세·대시보드 업무 지표를 이 응답 하나로 그린다. `version`은 사건을 읽기 전에 잡은 board 표식이다 |
+| GET /api/v1/review/board/cases?ids=1,2 | `{businessAt,cases,transactions,missingIds}`. 화면이 자기 동작(거래 빼기·옮기기, Episode 편입·해제, 업무 요청) 뒤 바뀐 Alert·Episode만 다시 받는다. `cases`·`transactions`는 board와 같은 모양으로 요청한 사건과 그 소속·편집 거래만 담는다. board에 없는 번호(공개 전, 다른 Alert에 병합)는 `missingIds`. 번호 1~200개, 새 Episode 번호는 잡지 않는다 |
+| GET /api/v1/review/board/version | `{version}`. board에 보이는 값(사건 상태·결과·담당·열람·착수·완료·기한·구성 버전·병합, Episode 연결, 현재 판정, 거래 빼기·옮기기 기록, 최신 분석 실행)의 표식. 화면은 15초마다 이것만 묻고 board의 `version`과 다를 때만 board를 받는다 |
 | POST /api/v1/review/cases/{caseId}/read | 담당자가 처음 열면 `read_at` 기록(열람 전 → 처리 전). 담당자가 아니면 변화 없음 |
 | POST /api/v1/review/cases/{caseId}/start | 담당자만. Alert를 처리 중으로 바꾼다 |
 | POST /api/v1/review/cases/{caseId}/judgment | `{verdict:NORMAL/SUSPICIOUS,reasonCategory:pattern/rule/normal-business/etc,evidence,observations,rationale}`. rationale 필수, evidence·observations 선택. 담당자만, Alert는 처리 중이어야 한다. 유효한 판정은 사건당 하나이며 저장과 함께 CLOSED(재검토로 다시 열린 사건은 새로 판정한다). 응답 `{id:"J-yyMMdd-NNNNNN",...}` |

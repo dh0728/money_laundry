@@ -31,7 +31,7 @@ class DashboardScoreQueryTests {
 
   @BeforeEach
   void setup() {
-    jdbc.execute("truncate core.banks,analysis.jobs,core.owners cascade");
+    jdbc.execute("truncate review.alerts,core.banks,analysis.jobs,core.owners cascade");
     jdbc.update("insert into core.banks(bank_id) values(999019)");
     long entity =
         jdbc.queryForObject(
@@ -149,6 +149,8 @@ class DashboardScoreQueryTests {
                     "newAccounts",
                     0L,
                     "newOwners",
+                    0L,
+                    "linkedSuspicious",
                     0L),
                 Map.of(
                     "date",
@@ -160,11 +162,70 @@ class DashboardScoreQueryTests {
                     "newAccounts",
                     1L,
                     "newOwners",
-                    1L)));
+                    1L,
+                    "linkedSuspicious",
+                    0L)));
     assertThat(result.get("types")).isEqualTo(List.of(Map.of("type", "Fan-out", "count", 1L)));
     assertThat(result.get("hours"))
         .isEqualTo(List.of(Map.of("hour", 12, "total", 3L, "suspicious", 1L)));
     assertThat(result.get("scores")).isEqualTo(List.of(Map.of("scorePct", 90, "count", 1L)));
+  }
+
+  /** 거래마다 [역할] 쌍으로 Alert를 만든다. published 가 false 면 공개 전 Alert 다. */
+  void alert(long job, boolean published, Map<Long, String> roles) {
+    long assignee = jdbc.queryForObject("select min(user_id) from core.users", Long.class);
+    long id =
+        jdbc.queryForObject(
+            "insert into review.alerts(assignee_id,created_at,assigned_at) values(?,'2023-09-02T00:00:00Z','2023-09-02T00:00:00Z') returning alert_id",
+            Long.class,
+            assignee);
+    jdbc.update(
+        "insert into review.alert_versions(alert_id,version,run_id,fingerprint,evidence,published_at) select ?,1,current_run_id,md5(?::text)||md5(?::text),'{\"transactions\":[],\"seeds\":[]}'::jsonb,now() from analysis.jobs where job_id=?",
+        id,
+        id,
+        id,
+        job);
+    if (published) jdbc.update("update review.alerts set published_version=1 where alert_id=?", id);
+    for (var role : roles.entrySet())
+      jdbc.update(
+          "insert into review.alert_transactions(alert_id,version,tx_id,role,reasons,seed_risk) values(?,1,?,?,'[]',?)",
+          id,
+          role.getKey(),
+          role.getValue(),
+          "SEED".equals(role.getValue()) ? .9 : null);
+  }
+
+  @Test
+  void transaction_days_count_suspicious_subjects_of_published_alerts_once() {
+    long job = score(transactions.get(0), "COMPLETED", .9, .2);
+    score(transactions.get(1), "COMPLETED", .9, .2);
+    score(transactions.get(2), "COMPLETED", .2, .9);
+    // 공개 Alert 두 개가 같은 의심 거래를 조사 대상으로 가져도 한 번만 센다. 정상 거래와 주변 거래는 세지 않는다.
+    alert(
+        job,
+        true,
+        Map.of(
+            transactions.get(0),
+            "SEED",
+            transactions.get(1),
+            "CONTEXT",
+            transactions.get(2),
+            "SEED"));
+    alert(job, true, Map.of(transactions.get(0), "SEED"));
+    // 공개 전 Alert의 의심 거래는 세지 않는다.
+    alert(job, false, Map.of(transactions.get(1), "SEED"));
+    var days =
+        ReviewJson.rows(
+            refreshedDashboard(null)
+                .transactionDays(LocalDate.parse("2023-09-01"), LocalDate.parse("2023-09-01"))
+                .get("days"));
+    assertThat(days)
+        .singleElement()
+        .satisfies(
+            day ->
+                assertThat(day)
+                    .containsEntry("suspicious", 2L)
+                    .containsEntry("linkedSuspicious", 1L));
   }
 
   @Test
