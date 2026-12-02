@@ -5,6 +5,7 @@ import { previewCaseAssignee, previewWorkRequestEffects } from '../features/inve
 import { applyPreviewEpisodeTransfers } from '../features/investigation/preview-episode-transfer.js';
 import { applyPreviewAlertMembership } from '../features/investigation/case-membership-data.js';
 import { wasPreviewCaseRead } from '../features/investigation/case-read-state.js';
+import { applyCandidateCounts } from '../features/investigation/case-candidates.js';
 import { sampleTransactions, transactionFixture } from './transaction-fixtures.js';
 import { fixtureCompletionTime } from './verdict-fixtures.js';
 import { dashboardDays, sampleEpisodeAlertCodes, samplePeriod } from './dashboard-record-codes.js';
@@ -146,6 +147,7 @@ export function dashboardFixtures({ T = [], A = [], E = [] }) {
       return applyPreviewJudgment({ ...next, reviewStateAt: effect.reviewStateAt, status: effect.reviewStatus,
         verdict: 'unjudged', open: true, unread: false, completedAt: null, judgment: undefined });
     });
+  applyCandidateCounts(cases);
   const alertCases = cases.filter(row => row.kind === 'Alert');
   for (const row of cases) {
     if (row.kind !== 'Episode') continue;

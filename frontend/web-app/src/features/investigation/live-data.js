@@ -2,6 +2,7 @@ import { getJson } from '@/api/common';
 import { dateFromCode } from '../../components/query-controls.jsx';
 import { wasPreviewCaseRead } from './case-read-state.js';
 import { currentPreviewUser } from '../auth/preview-session-user.js';
+import { applyCandidateCounts } from './case-candidates.js';
 
 // 서버의 사건·거래를 화면이 읽는 행 모양으로 바꾼다. 화면 코드는 이 모양만 안다.
 const kstParts = new Intl.DateTimeFormat('sv-SE', {
@@ -15,6 +16,9 @@ let board;
 let source;
 let loading;
 let loadedAt;
+// 연관 후보 수는 board 의 거래 구성으로만 정해진다. 읽음·착수처럼 브라우저 쪽 변화로 행을 다시 만들 때는 다시 세지 않는다.
+let candidateCounts;
+let countedBoard;
 // 서버가 받아들인 조사 시작·판정을 board 를 다시 받기 전에 받아 둔 응답에 먼저 반영한다.
 // 그 동작 전에 출발한 board 응답이 늦게 와도 덮이지 않게 두었다가, 서버 응답에 반영된 것이 보이면 지운다.
 const startedLocally = new Map(); // Alert caseId → 착수 시각
@@ -132,6 +136,8 @@ function build() {
     const shared = transactions.get(record.txId);
     if (record.verdict !== 'unjudged') shared.verdict = record.verdict;
   }
+  candidateCounts = applyCandidateCounts(cases, countedBoard === board ? candidateCounts : undefined);
+  countedBoard = board;
   const alerts = cases.filter(row => row.kind === 'Alert');
   for (const row of cases) {
     if (row.kind !== 'Episode') continue;
@@ -222,6 +228,8 @@ export const liveLoadedAt = () => loadedAt;
 export function resetLiveSource() {
   board = undefined;
   loadedAt = undefined;
+  candidateCounts = undefined;
+  countedBoard = undefined;
   source = undefined;
   startedLocally.clear();
   judgedLocally.clear();

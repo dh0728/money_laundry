@@ -20,12 +20,15 @@ function openRecordCard(event) {
   if (button) activateRecordCard(event, () => button.click());
 }
 
-export function RecordCard({ label, className, verdict, selected, opensRecord = false, drag, children }) {
+// 누르는 카드는 둘이다. opensRecord면 어디를 눌러도 상세를 열고, onToggle을 주면 어디를 눌러도 선택을 바꾼다(코드 링크·버튼·체크박스는 제 동작을 한다).
+export function RecordCard({ label, className, verdict, selected, opensRecord = false, onToggle, drag, children }) {
+  const press = opensRecord ? openRecordCard : onToggle ? event => activateRecordCard(event, onToggle) : undefined;
   return <BorderGlow className={className} articleProps={{
-    ...recordCardSurface(verdict, opensRecord),
+    ...recordCardSurface(verdict, Boolean(press)),
     'aria-label': label,
     'data-selected': selected || undefined,
-    onClick: opensRecord ? openRecordCard : undefined,
+    'data-card-press': !opensRecord && onToggle ? 'select' : undefined,
+    onClick: press,
     draggable: drag ? true : undefined,
     onDragStart: drag?.onDragStart,
     onDragEnd: drag?.onDragEnd,
