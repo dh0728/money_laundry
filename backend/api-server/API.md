@@ -263,7 +263,7 @@ FE는 동일 출처(`/api/...`)로 쿠키를 유지하여 호출한다. `X-Demo-
 - STRONG=이진 의심+패턴 있음, ATYPICAL=이진 의심+패턴 없음, PATTERN_ONLY=이진 정상+패턴 있음, WEAK=이진 정상+패턴 없음. 유형0은 패턴 없음. agreements 합이 분모이고0이면 데이터 없음이다. 누락 범주를 표시할 때0으로 채울 수 있다.
 - PIPELINE은 거래/모델·대상 거래일·업로드 집계를 같은 스냅샷에서 갱신한다. INVESTIGATION은 별도로 공개한다. 두 영역의 원본 반영 시각이 동일하다는 보장은 없다. 조회 중 원본 거래/점수/큰 근거 JSON 재계산은 하지 않지만, 준비된 집계의 선택기간 합산과 업무시각/72시간 조건 계산은 수행한다.
 
-`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners}]`, `types[{type,count}]`(type은 유형 이름), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
+`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners,linkedSuspicious}]`(linkedSuspicious는 그날 의심 거래 중 공개된 Alert의 현재 조사 대상 거래인 수, 요청 때 Alert 근거 거래에서 바로 센다), `types[{type,count}]`(type은 유형 이름), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
 
 ### 분리된 목록
 
