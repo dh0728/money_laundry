@@ -18,6 +18,7 @@ import { SearchField } from './search-field';
 import { FormDropdown, FormDropdownItem } from './form-dropdown';
 import { readWorkspaceGap } from '../features/dashboard/workspace-metrics.js';
 import { sortSavedTableRows, tableSortFields } from './workflow-table';
+import { onQueryToolsChange, useQueryToolsNotice } from './query-tools-signal';
 import 'react-day-picker/style.css';
 import '../styles/page-export-print.css';
 import './query-controls.css';
@@ -30,6 +31,14 @@ const elapsedOptions = [
 const defaultQuery = { sort: '', risks: [], patterns: [], elapsed: [], statuses: [], verdicts: [], assignment: 'all', range: undefined, search: '' };
 const caseSearchPlaceholder = 'ID, 탐지 유형, 담당자 검색';
 const searchLimit = 100;
+
+// 도구 줄 글자·숨김은 값이 바뀔 때만 쓴다. 같은 값을 다시 써도 브라우저는 화면이 바뀐 것으로 처리한다.
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+function setHidden(element, hidden) {
+  if (element.hidden !== hidden) element.hidden = hidden;
+}
 
 /** 검색어를 띄어쓰기로 나눠 모든 낱말이 fields 어딘가에 들어 있으면 맞는 것으로 본다(대소문자 무시). */
 export function matchesSearch(fields, search = '') {
@@ -140,6 +149,13 @@ export function LocalQueryTools({ actions, relatedRows, onRelatedQuery, download
 }
 
 export { LocalQueryTools as TableQueryTools };
+
+// 대시보드 보드 섹션 제목 옆의 정렬 버튼 자리. 조회 도구가 맨 위 줄의 정렬 버튼을 이 안으로 옮겨 온다.
+// 자리가 생기거나 사라지면 조회 도구에 알려 정렬 버튼을 옮기거나 제자리로 돌린다.
+export function DashboardSortHost() {
+  useQueryToolsNotice();
+  return <div className="query-bar" data-dashboard-sort-host="" />;
+}
 
 export function visualizationEntries({ label, filename, readRoot }) {
   return ['png', 'svg'].map(format => ({
@@ -721,22 +737,22 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
       : groups.reduce((sum, { key }) => sum + (key === 'assignment' ? Number(value.assignment !== 'all') : value[key].length), 0);
     const count = controls.querySelector('[data-query-count]');
     if (count) {
-      count.textContent = filterCount ? String(filterCount) : '';
-      count.hidden = !filterCount;
+      setText(count, filterCount ? String(filterCount) : '');
+      setHidden(count, !filterCount);
     }
     const range = tableTools?.period?.range ?? value.range;
     const periodLabel = controls.querySelector('[data-query-tool="period"] [data-query-label]');
-    if (periodLabel) periodLabel.textContent = range ? `${formatDate(range.from)} → ${formatDate(range.to)}` : '기간';
+    if (periodLabel) setText(periodLabel, range ? `${formatDate(range.from)} → ${formatDate(range.to)}` : '기간');
     const clearPeriod = controls.querySelector('[data-query-clear="period"]');
-    if (clearPeriod) clearPeriod.hidden = !range || periodButtonHidden();
+    if (clearPeriod) setHidden(clearPeriod, !range || periodButtonHidden());
     // 정렬도 적용한 기준을 버튼 글자로 보인다. 내림차순은 기준 이름만, 오름차순은 방향까지 적는다.
     const sortOptions = tableTools?.sort?.options ?? availableSorts(rows);
     // 정렬 버튼은 대시보드에서 보드 섹션으로 옮겨 가므로 controls 안에서 찾지 않고 버튼에서 찾는다.
     const sortLabel = sortButton?.querySelector('[data-query-label]');
-    if (sortLabel) sortLabel.textContent = applied.sort
-      ? sortOptions.find(option => option.value === (tableTools?.sort?.value ?? value.sort))?.label ?? queryTools.sort : queryTools.sort;
+    if (sortLabel) setText(sortLabel, applied.sort
+      ? sortOptions.find(option => option.value === (tableTools?.sort?.value ?? value.sort))?.label ?? queryTools.sort : queryTools.sort);
     const clearSort = sortButton?.parentElement.querySelector('[data-query-clear="sort"]');
-    if (clearSort) clearSort.hidden = !applied.sort || sortButton.hidden;
+    if (clearSort) setHidden(clearSort, !applied.sort || sortButton.hidden);
   }
   const periodButtonHidden = () => queryButtons.find(button => button.dataset.queryTool === 'period')?.hidden ?? true;
   // 검색창: Alert·Episode 목록은 조회 조건(q)으로, 보고서처럼 표가 직접 거르는 화면은 그 표의 search 로 보낸다.
@@ -752,10 +768,12 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
     if (!searchField) return;
     const tableSearch = tableTools?.search;
     const visible = Boolean(tableSearch || searchesCases() && rows.length);
-    if (searchField.hidden === visible) searchField.hidden = !visible;
+    setHidden(searchField, !visible);
     if (!visible) return;
-    searchInput.placeholder = tableSearch?.placeholder ?? caseSearchPlaceholder;
-    searchInput.setAttribute('aria-label', tableSearch?.label ?? '목록 검색');
+    const placeholder = tableSearch?.placeholder ?? caseSearchPlaceholder;
+    if (searchInput.placeholder !== placeholder) searchInput.placeholder = placeholder;
+    const label = tableSearch?.label ?? '목록 검색';
+    if (searchInput.getAttribute('aria-label') !== label) searchInput.setAttribute('aria-label', label);
     if (document.activeElement !== searchInput) searchInput.value = tableSearch?.value ?? current().search ?? '';
   }
   function applySearch() {
@@ -816,16 +834,10 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
       period: Boolean(tableTools?.period || scope && !dated && (hasRows || periodAnchor)),
       download: tableTools?.panelDownload !== false && (hasRows || hasDownloadEntries),
     };
-    for (const button of toolbarButtons) {
-      const hidden = !available[button.dataset.queryTool];
-      if (button.hidden !== hidden) button.hidden = hidden;
-    }
-    if (pageDownload) {
-      const hidden = !screen || !workspaceReady;
-      if (pageDownload.hidden !== hidden) pageDownload.hidden = hidden;
-    }
+    for (const button of toolbarButtons) setHidden(button, !available[button.dataset.queryTool]);
+    if (pageDownload) setHidden(pageDownload, !screen || !workspaceReady);
     const hideToolbar = !workspaceReady || buttons.every(button => button.hidden);
-    if (controls.hidden !== hideToolbar) controls.hidden = hideToolbar;
+    setHidden(controls, hideToolbar);
     if (resumeTableFocus && !hideToolbar) {
       if (document.activeElement === document.body) {
         resumeTableFocus.focus({ preventScroll: true });
@@ -1022,24 +1034,20 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
   window.addEventListener('resize', position, eventOptions);
   document.addEventListener('aml:appearance', position, eventOptions);
   window.addEventListener('scroll', position, { ...eventOptions, passive: true, capture: true });
-  let checkDownload;
-  const watchVisualizations = new MutationObserver(records => {
-    if (records.every(record => conditionTags.contains(record.target))) return;
-    if (checkDownload) return;
-    checkDownload = requestAnimationFrame(() => { checkDownload = 0; syncTools(); });
-  });
-  const observationRoot = embedded ? workspace.closest('.data-table-frame') : workspace;
-  if (observationRoot) watchVisualizations.observe(observationRoot, {
-    childList: true, subtree: true, attributes: true, attributeFilter: ['aria-selected', 'aria-sort', 'hidden', 'data-page-only-download'],
-  });
+  // 화면에서 읽는 자리(대시보드 정렬 자리, 표 제목 줄, 표 열 정렬)는 그 자리를 그리는 쪽이 신호로 알린다(query-tools-signal).
+  // 신호가 여러 번 와도 다음 그리기 때 한 번만 맞춘다. 맞추는 동안에는 신호를 보내지 않으므로 다시 맞추기가 이어지지 않는다.
+  let pendingSync = 0;
+  onQueryToolsChange(() => {
+    if (pendingSync) return;
+    pendingSync = requestAnimationFrame(() => { pendingSync = 0; syncTools(); });
+  }, events.signal);
   return {
     dispose() {
       opening++;
       events.abort();
       clearTimeout(searchTimer);
       searchRoot?.unmount();
-      watchVisualizations.disconnect();
-      cancelAnimationFrame(checkDownload);
+      cancelAnimationFrame(pendingSync);
       for (const dispose of queryTooltipDisposers) dispose();
       resetTrigger(trigger);
       popover.remove();

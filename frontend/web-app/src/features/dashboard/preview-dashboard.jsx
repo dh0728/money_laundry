@@ -11,7 +11,7 @@ import {
 import { ibmLaundering, ibmTotal } from '../investigation/ibm-hi-small-aggregate';
 import { benchmarkDashboardMetrics } from './benchmark-dashboard-metrics';
 import { ActionButton } from '../../components/primary-button';
-import { caseCsvDownloadEntry, csvDownloadEntry } from '../../components/query-controls';
+import { caseCsvDownloadEntry, csvDownloadEntry, DashboardSortHost } from '../../components/query-controls';
 import { BoardSectionDownload, SectionDownloadHeading } from '../../components/section-download';
 import { Box, Grid, Heading, Stack, Text } from '../../components/layout-primitives';
 import { LinkTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
@@ -254,7 +254,7 @@ function WorkBoard({ rows, mine, sort, appearance }) {
     {mine && <Box as="header" className="dashboard-board-heading">
       <Heading id="dashboard-work-title" tabIndex={-1}>내 업무 현황</Heading>
       <Box className="dashboard-board-actions">
-        <Box className="query-bar" data-dashboard-sort-host></Box>
+        <DashboardSortHost />
         <BoardSectionDownload records={rows} label="내 업무 현황" file="work-board" />
       </Box>
     </Box>}
