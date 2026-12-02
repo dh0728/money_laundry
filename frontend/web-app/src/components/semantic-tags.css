@@ -1,0 +1,222 @@
+/* Standalone tags consume the Figma semantic palette exposed by preview-design-system.css. */
+:root {
+  --tag-danger-ink: var(--aml-figma-contents-status-danger-default);
+  --tag-positive-ink: var(--aml-figma-contents-status-positive-default);
+  --tag-caution-ink: var(--aml-figma-contents-status-caution-default);
+  /* ID·패턴·건수 같은 중립 태그는 놓인 바탕을 글자색으로 살짝 어둡게 한 면이다. 선택색(검정)은 선택 상태에만 쓴다. */
+  --tag-pattern-fill: color-mix(in srgb, currentColor var(--tag-neutral-fill-strength), transparent);
+}
+
+.semantic-tag-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--aml-space-4);
+  min-inline-size: 0;
+}
+
+[data-glow-surface][data-selected] {
+  --tag-pattern-fill: color-mix(in srgb, var(--selection-surface), var(--selection-ink) var(--tag-selected-pattern-ink-strength));
+}
+
+.semantic-tag {
+  --tag-fill: var(--tag-pattern-fill);
+  --tag-ink: var(--tag-pattern-ink, var(--text));
+  --tag-font: var(--aml-type-label-weight) var(--aml-type-label-size)/var(--aml-type-label-lineHeight) var(--aml-font-mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--aml-space-4);
+  width: fit-content;
+  block-size: calc(var(--aml-type-label-lineHeight) + 2 * var(--aml-space-2));
+  padding: var(--aml-space-2) var(--aml-space-6);
+  border-radius: var(--aml-radius-small);
+  background: var(--tag-fill);
+  color: var(--tag-ink);
+  font: var(--tag-font);
+  white-space: nowrap;
+}
+/* 상태·필터·담당·모델점수처럼 사람이 읽는 라벨은 본문 폰트를 유지한다. 패턴 코드만 기본 --tag-font(mono)를 쓴다. */
+.semantic-tag:is([data-tag="status"], [data-tag="filter"], [data-tag="case-actor"], [data-tag="model-score"]) {
+  --tag-font: var(--aml-type-label-weight) var(--aml-type-label-size)/var(--aml-type-label-lineHeight) var(--aml-font-family);
+}
+.semantic-tag[data-tone="danger"] {
+  --tag-solid-fill: var(--status-danger-accent);
+  --tag-tint-ink: var(--tag-danger-ink);
+}
+.semantic-tag[data-tone="positive"] {
+  --tag-solid-fill: var(--status-positive-accent);
+  --tag-solid-ink: var(--status-accent-dark-ink);
+  --tag-tint-ink: var(--tag-positive-ink);
+}
+.semantic-tag[data-tone="caution"] {
+  --tag-solid-fill: var(--status-caution-accent);
+  --tag-solid-ink: var(--status-accent-dark-ink);
+  --tag-tint-ink: var(--tag-caution-ink);
+}
+.semantic-tag[data-tone="pending"] {
+  --tag-solid-fill: var(--status-pending-accent);
+}
+.semantic-tag[data-tone="info"] {
+  --tag-solid-fill: var(--status-info-accent);
+}
+.semantic-tag[data-emphasis="solid"] {
+  --tag-fill: var(--tag-solid-fill, var(--tag-pattern-fill));
+}
+.semantic-tag[data-emphasis="solid"][data-tone]:not([data-tone="neutral"]) {
+  --tag-ink: var(--tag-solid-ink, var(--status-accent-light-ink));
+}
+/* 위험 점수·경과일 태그(tint): 지표색을 옅게 깐 바탕에 같은 계열의 진한 글자. 색 있는 카드 위에서도 비치도록 반투명으로 깐다. */
+.semantic-tag[data-emphasis="tint"] {
+  --tag-fill: color-mix(in srgb, var(--tag-solid-fill, var(--text)) var(--tag-tint-strength), transparent);
+  --tag-ink: var(--tag-tint-ink, var(--text));
+}
+/* 선택된(검정) 카드·목록 항목 안에서는 옅은 바탕이 묻혀서 진한 면으로 되돌린다. 표의 선택 행은 table-frame.css에 둔다. */
+:is([data-glow-surface][data-selected], .animated-list__item[data-selected]) .semantic-tag[data-emphasis="tint"] {
+  --tag-fill: var(--tag-solid-fill, var(--tag-pattern-fill));
+  --tag-ink: var(--tag-solid-ink, var(--status-accent-light-ink));
+}
+.semantic-tag[data-tag="model-score"] {
+  padding-inline: var(--aml-space-4);
+}
+/* 패턴 이름 뒤 확률은 한 단계 흐리게 둔다. */
+.semantic-tag[data-tag="pattern"] > span + span { color: var(--muted-text) }
+/* 담당자는 분류가 아니라 이름이라 면 없이 아이콘과 글자만 둔다. */
+.semantic-tag[data-tag="case-actor"] {
+  --tag-fill: transparent;
+  padding-inline: 0;
+}
+.semantic-tag[data-tag="pattern"][data-emphasis="subtle"] {
+  --tag-fill: var(--information-panel-surface);
+  --tag-ink: var(--text);
+}
+/* Alert 구성원 구분: 판정 거래는 기본 태그, 주변 거래는 흐린 회색 점선 태그. */
+.semantic-tag[data-tag="transaction-role"] { font: bold var(--aml-type-caption-size)/var(--aml-type-label-lineHeight) var(--aml-font-family) }
+.semantic-tag[data-tag="transaction-role"][data-role="context"] {
+  --tag-fill: var(--information-panel-surface);
+  --tag-ink: var(--muted-text);
+  outline: var(--aml-stroke-control) dashed var(--muted-text);
+  outline-offset: calc(-1 * var(--aml-stroke-control));
+}
+.semantic-tag-icon {
+  flex: 0 0 var(--compact-icon-size);
+  inline-size: var(--compact-icon-size);
+  block-size: var(--compact-icon-size);
+}
+.semantic-tag[data-tag="status"]:not([data-preset="neutral"]) {
+  border-radius: var(--aml-radius-full);
+  block-size: auto;
+  font: bold var(--aml-type-caption-size)/var(--aml-type-label-lineHeight) var(--aml-font-family);
+}
+.semantic-tag[data-tag="status"][data-preset]:not(.semantic-tag--human-verdict, [data-preset="neutral"], [data-preset^="elapsed"], [data-preset^="risk"])::before {
+  content: '';
+  inline-size: var(--aml-space-6);
+  block-size: var(--aml-space-6);
+  flex: none;
+  border-radius: var(--aml-radius-full);
+  background: var(--tag-dot, currentColor);
+}
+.semantic-tag[data-tag="status"][data-emphasis="subtle"] {
+  --tag-fill: color-mix(in srgb, var(--tag-solid-fill, var(--text)) var(--review-tag-strength), var(--review-tag-base));
+  --tag-ink: var(--status-accent-dark-ink);
+  --tag-dot: var(--tag-solid-fill, var(--text));
+}
+.semantic-tag[data-tag="status"][data-emphasis="solid"] {
+  --tag-dot: color-mix(in srgb, var(--tag-ink) var(--tag-status-dot-ink-strength), var(--tag-fill));
+}
+[data-review="unread"] {
+  --review-status-accent: var(--review-status-unread-accent);
+}
+[data-review="pending"] {
+  --review-status-accent: var(--review-status-pending-accent);
+}
+[data-review="inProgress"] {
+  --review-status-accent: var(--review-status-inProgress-accent);
+}
+[data-review="done"] {
+  --review-status-accent: var(--review-status-done-accent);
+}
+.button.semantic-tag[data-tag="link"] {
+  --tag-hover-fill: color-mix(in srgb, currentColor var(--tag-neutral-hover-strength), transparent);
+  --button-hover-bg: var(--tag-hover-fill);
+  --button-active-bg: var(--tag-hover-fill);
+  flex: 0 0 auto;
+  block-size: auto;
+  min-block-size: calc(var(--aml-type-label-lineHeight) + 2 * var(--aml-space-2));
+  max-inline-size: 100%;
+  padding: var(--aml-space-2) var(--aml-space-4);
+  border-radius: var(--aml-radius-small);
+  background-color: var(--tag-fill);
+  color: var(--tag-ink);
+  border: 0;
+  outline-offset: var(--aml-stroke-control);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  vertical-align: middle;
+}
+.button.semantic-tag[data-tag="link"]:is(:hover, :focus-visible, :active) {
+  background-color: var(--tag-hover-fill);
+}
+.button.semantic-tag[data-tag="link"][data-record-link] {
+  padding-inline: var(--aml-space-8);
+  border-radius: var(--aml-radius-full);
+}
+.button.semantic-tag[data-tag="link"] code { font-size: inherit; font-weight: inherit }
+
+/* 적용한 조회 조건 칩. 조건을 적용한 도구 버튼과 같은 옅은 파란 면의 알약이고, 선택색(검정)은 쓰지 않는다. */
+.semantic-tag[data-tag="filter"] {
+  --tag-fill: color-mix(in srgb, var(--status-info-accent) var(--query-applied-tint), transparent);
+  --tag-ink: var(--text);
+  min-block-size: var(--aml-size-control-compact);
+  block-size: auto;
+  max-inline-size: 100%;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-radius: var(--aml-radius-full);
+  background: var(--tag-fill);
+  color: var(--tag-ink);
+  font: var(--tag-font);
+  overflow: clip;
+}
+.semantic-tag[data-tag="filter"] > * {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  font: inherit;
+  border-radius: 0;
+  --button-hover-bg: color-mix(in srgb, var(--tag-ink) var(--tag-filter-hover-ink-strength), var(--tag-fill));
+  --button-active-bg: color-mix(in srgb, var(--tag-ink) var(--tag-filter-press-ink-strength), var(--tag-fill));
+}
+.filter-tag-label {
+  padding: var(--aml-space-4) var(--aml-space-4) var(--aml-space-4) var(--aml-space-12);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.filter-tag-remove {
+  justify-content: center;
+  inline-size: var(--aml-size-control-compact);
+  flex: none;
+  padding: 0;
+  color: var(--muted-text);
+}
+
+.active-query-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--aml-space-8) }
+.active-query-tags .clear-query-tags { font-size: var(--aml-type-label-size); padding: var(--aml-space-2) var(--aml-space-6); border-radius: var(--aml-radius-small) }
+[data-query-tags]:empty { display: none }
+.entry-list .row, .case-glow .row { flex-wrap: wrap }
+.entry-list .row { gap: var(--aml-space-4) var(--aml-space-8) }
+
+[data-verdict] {
+  --record-verdict-surface: color-mix(in srgb, var(--information-panel-surface),
+    var(--record-verdict-accent, var(--information-panel-surface)) var(--record-verdict-tint));
+}
+[data-verdict="unjudged"] { --record-verdict-accent: var(--status-caution-accent) }
+[data-verdict="abnormal"] { --record-verdict-accent: var(--status-danger-accent) }
+[data-verdict="normal"] { --record-verdict-accent: var(--status-positive-accent) }
+
+/* 제목 오른쪽 개수 태그(CountTag). 제목 안에 넣을 때도 제목과 한 줄로 붙는다. */
+.count-tag { flex: none; font-variant-numeric: tabular-nums }
+:is(h1, h2, h3, h4):has(> .count-tag) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--aml-space-6) }

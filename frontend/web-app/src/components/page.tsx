@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 export function PageHeading({ title, description, badge }: { title: string; description: ReactNode; badge?: ReactNode }) {
   return (
-    <header data-testid="page-heading" className="page-heading min-h-[58px]">
+    <header data-testid="page-heading" className="page-heading min-h-(--page-heading-min-height)">
       <div className="flex flex-wrap items-center gap-2.5">
         <h1 className="type-title font-semibold tracking-tight">{title}</h1>
         {badge}
@@ -12,7 +12,7 @@ export function PageHeading({ title, description, badge }: { title: string; desc
   )
 }
 
-export function SectionTitle({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
+export function SectionTitle({ title, description, action }: { title: ReactNode; description?: ReactNode; action?: ReactNode }) {
   return (
     <div className="mb-5 flex items-start justify-between gap-4">
       <div>

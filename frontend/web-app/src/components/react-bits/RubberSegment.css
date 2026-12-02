@@ -1,0 +1,141 @@
+@import '../../styles/selection-control-tokens.css';
+
+.rubber-segment {
+  --rs-track: var(--selection-control-surface);
+  --rs-thumb: var(--rubber-segment-foreground);
+  --rs-ink: var(--rubber-segment-foreground);
+  --rs-ink-active: var(--selection-control-selected-foreground);
+  --rs-radius: var(--rubber-segment-radius);
+  --rs-inset: var(--rubber-segment-inset);
+  --rs-thumb-radius: var(--rubber-segment-thumb-radius);
+  --rs-size-height: var(--selection-control-height-medium);
+  --rs-size-font: var(--selection-control-label-size-medium);
+  --rs-size-padding: var(--rubber-segment-padding);
+  --rs-h: var(--segment-height, var(--rs-size-height));
+  --rs-font: var(--segment-label-size, var(--rs-size-font));
+  --rs-pad: var(--segment-inline-padding, var(--rs-size-padding));
+  --rs-min: var(--rubber-segment-minimum-width);
+  --rs-idle: var(--rubber-segment-inactive-opacity);
+  --rs-hover: var(--rubber-segment-hover-opacity);
+  --rs-ease-out: var(--selection-control-ease-out);
+
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  vertical-align: middle;
+  padding: var(--rs-inset);
+  border-radius: var(--rs-radius);
+  background: var(--rs-track);
+  font-family: inherit;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.rubber-segment[data-segment-size="sm"] {
+  --rs-size-height: var(--selection-control-height-small);
+  --rs-size-font: var(--rubber-segment-label-size-small);
+  --rs-size-padding: var(--rubber-segment-padding-small);
+  --rs-min: var(--rubber-segment-minimum-width-small);
+}
+
+.rubber-segment[data-segment-size="lg"] {
+  --rs-size-height: var(--selection-control-height-large);
+  --rs-size-font: var(--rubber-segment-label-size-large);
+  --rs-size-padding: var(--rubber-segment-padding-large);
+  --rs-min: var(--rubber-segment-minimum-width-large);
+}
+
+.rubber-segment[data-equal] {
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.rubber-segment[aria-disabled='true'] {
+  opacity: var(--selection-control-disabled-opacity);
+  pointer-events: none;
+}
+
+.rubber-segment__item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--aml-space-6);
+  height: calc(var(--rs-h) - var(--rs-inset) * 2);
+  min-width: var(--rs-min);
+  margin: 0;
+  padding: 0 var(--rs-pad);
+  border: 0;
+  border-radius: var(--rs-thumb-radius);
+  background: none;
+  color: var(--rs-ink);
+  opacity: var(--rs-idle);
+  font: inherit;
+  font-size: var(--rs-font);
+  font-weight: var(--aml-type-label-weight);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+  transition:
+    opacity var(--selection-control-transition-duration) ease,
+    transform var(--selection-control-transition-duration) var(--rs-ease-out);
+}
+
+.rubber-segment__item[aria-checked='true'] {
+  cursor: default;
+}
+
+.rubber-segment[data-draggable] .rubber-segment__item[aria-checked='true'] {
+  cursor: grab;
+}
+
+.rubber-segment[data-held],
+.rubber-segment[data-held] .rubber-segment__item {
+  cursor: grabbing;
+}
+
+.rubber-segment__item[data-pressed] {
+  transform: scale(var(--rubber-segment-press-scale));
+}
+
+.rubber-segment__item:focus-visible {
+  outline: var(--aml-stroke-focus) solid var(--rs-thumb);
+  outline-offset: var(--selection-control-focus-offset);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rubber-segment__item[aria-checked='false']:hover {
+    opacity: var(--rs-hover);
+  }
+}
+
+.rubber-segment__thumb {
+  position: absolute;
+  inset: var(--rs-inset);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  background: var(--rs-thumb);
+  color: var(--rs-ink-active);
+  clip-path: var(--rs-thumb-clip, none);
+  pointer-events: none;
+}
+
+.rubber-segment[data-equal] .rubber-segment__thumb {
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.rubber-segment__copy {
+  color: inherit;
+  opacity: 1;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rubber-segment__item {
+    transition: opacity var(--selection-control-transition-duration) ease;
+  }
+}

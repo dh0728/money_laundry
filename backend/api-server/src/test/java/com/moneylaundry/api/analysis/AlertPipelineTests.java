@@ -65,9 +65,8 @@ class AlertPipelineTests {
             "select from_account_id from ledger.transactions where tx_id=?", Long.class, target);
     receiver =
         jdbc.queryForObject(
-            "insert into core.accounts(bank_id,service_account_id,owner_id) select bank_id,?,owner_id from core.accounts where account_id=? returning account_id",
+            "insert into core.accounts(bank_id,owner_id) select bank_id,owner_id from core.accounts where account_id=? returning account_id",
             Long.class,
-            UUID.randomUUID(),
             account);
     jdbc.update(
         "update ledger.transactions set to_account_id=?,occurred_at='2022-09-02 23:30+09',business_date='2022-09-02' where tx_id=?",
@@ -102,14 +101,12 @@ class AlertPipelineTests {
         day);
   }
 
-  /** Adds txId as another row of the report version that already carries sameReportAs. */
-  void attach(long txId, long sameReportAs) {
-    long report =
-        jdbc.queryForObject(
-            "insert into private.bank_reports(version_id,source_row,report_status) select br.version_id,(select max(source_row)+1 from private.bank_reports where version_id=br.version_id),'ACTIVE' from private.bank_reports br join ledger.transaction_reports tr using(report_id) where tr.tx_id=? returning report_id",
-            Long.class,
-            sameReportAs);
-    jdbc.update("insert into ledger.transaction_reports values(?,?,'INTERNAL')", txId, report);
+  /** Puts txId into the loaded file that already carries sameFileAs. */
+  void attach(long txId, long sameFileAs) {
+    jdbc.update(
+        "update ledger.transactions set upload_id=(select upload_id from ledger.transactions where tx_id=?) where tx_id=?",
+        sameFileAs,
+        txId);
   }
 
   void score(long txId, UUID scoreRun) {
@@ -146,36 +143,20 @@ class AlertPipelineTests {
   void report(long txId, String day, String received) {
     long upload =
         jdbc.queryForObject(
-            "insert into ingest.uploads(file_name,file_hash,size_bytes,status,bank_id,business_date,received_at) values('fixture.csv',repeat('a',64),1,'COMPLETED',12,?::date,?::timestamptz) returning upload_id",
+            """
+            with existing as (select upload_id from ingest.uploads where business_date=?::date and status='COMPLETED'),
+            added as (insert into ingest.uploads(file_name,file_hash,size_bytes,status,business_date,received_at)
+              select 'fixture.csv',repeat('a',64),1,'COMPLETED',?::date,?::timestamptz
+              where not exists(select 1 from existing) returning upload_id)
+            select upload_id from existing union all select upload_id from added
+            """,
             Long.class,
             day,
-            received);
-    long set =
-        jdbc.queryForObject(
-            "insert into ingest.report_sets(bank_id,business_date) values(12,?::date) returning set_id",
-            Long.class,
-            day);
-    long version =
-        jdbc.queryForObject(
-            "insert into ingest.report_versions(set_id,upload_id,version_no,received_at,stage_status,row_count) values(?,?,1,?::timestamptz,'ACTIVE',1) returning version_id",
-            Long.class,
-            set,
-            upload,
+            day,
             received);
     jdbc.update(
-        "update ingest.report_sets set current_version_id=?,generation=1 where set_id=?",
-        version,
-        set);
-    long report =
-        jdbc.queryForObject(
-            "insert into private.bank_reports(version_id,source_row,report_status) values(?,1,'ACTIVE') returning report_id",
-            Long.class,
-            version);
-    jdbc.update("insert into ledger.transaction_reports values(?,?,'INTERNAL')", txId, report);
-    jdbc.update(
-        "insert into ingest.reporting_scopes(business_date) values(?::date) on conflict do nothing",
-        day);
-    jdbc.update("insert into ingest.reporting_scope_banks values(?::date,1,12)", day);
+        "update ingest.uploads set received_at=?::timestamptz where upload_id=?", received, upload);
+    jdbc.update("update ledger.transactions set upload_id=? where tx_id=?", upload, txId);
   }
 
   long firstAlert() {
@@ -185,21 +166,6 @@ class AlertPipelineTests {
     }
     return jdbc.queryForObject(
         "select alert_id from review.alert_versions where run_id=?", Long.class, run);
-  }
-
-  /**
-   * Integration changes a transaction's status only together with its report version's revision,
-   * which marks the transaction for FREEZE_INPUT to re-evaluate; direct edits here do the same.
-   */
-  void reviseReportsOf(long... transactions) {
-    for (long id : transactions)
-      jdbc.update(
-          """
-          update ingest.report_versions set revision=revision+1 where version_id in(
-            select br.version_id from ledger.transaction_reports tr
-            join private.bank_reports br using(report_id) where tr.tx_id=?)
-          """,
-          id);
   }
 
   UUID freezeCheck() {
@@ -231,7 +197,7 @@ class AlertPipelineTests {
   void frozen_envelope_supports_rolling_paths_but_never_copies_future_transactions() {
     firstAlert();
     long distant = contextOn("2022-08-29");
-    long nearby = contextOn("2022-09-01");
+    long nearby = contextOn("2022-08-31");
     long future = contextOn("2022-09-05");
     UUID checking = freezeCheck();
     var ids =
@@ -249,8 +215,9 @@ class AlertPipelineTests {
   @Test
   void full_snapshot_rechecks_visible_origins_without_copying_future_sources() {
     long alert = firstAlert();
+    // A file dated and received after the check's cutoff is not part of its input.
     jdbc.update(
-        "insert into ingest.reporting_scopes(business_date) values('2020-01-01'),('2030-01-01')");
+        "insert into ingest.uploads(file_name,file_hash,size_bytes,status,business_date,received_at) values('future.csv',repeat('b',64),1,'COMPLETED','2030-01-01','2030-01-01 09:00+09')");
     UUID checking = freezeCheck();
     assertThat(
             jdbc.queryForObject(
@@ -260,78 +227,7 @@ class AlertPipelineTests {
         .isEqualTo(1);
     assertThat(
             jdbc.queryForObject(
-                "select count(*) from analysis.source_manifest where run_id=? and business_date='2030-01-01'",
-                Integer.class,
-                checking))
-        .isZero();
-  }
-
-  @Test
-  void source_revision_rechecks_even_complete_windows_and_failed_checks_do_not_consume_change() {
-    long alert = firstAlert();
-    String frozen =
-        jdbc.queryForObject(
-            "select state::text from analysis.source_manifest where run_id=? and business_date='2022-09-02'",
-            String.class,
-            run);
-    jdbc.update(
-        "update ingest.report_versions set revision=revision+1 where set_id in(select set_id from ingest.report_sets where business_date='2022-09-02')");
-    UUID failed = freezeCheck();
-    assertThat(
-            jdbc.queryForList(
-                "select alert_id from analysis.run_alert_origins where run_id=?",
-                Long.class,
-                failed))
-        .containsExactly(alert);
-    assertThat(
-            jdbc.queryForObject(
-                "select state::text from analysis.source_manifest where run_id=? and business_date='2022-09-02'",
-                String.class,
-                run))
-        .isEqualTo(frozen);
-    jdbc.update(
-        "insert into review.alert_coverage_checks(alert_id,run_id,coverage,checked_at) values(?,?,'[]',clock_timestamp())",
-        alert,
-        failed);
-    jdbc.update("update analysis.runs set status='CANCELLED' where run_id=?", failed);
-    UUID retried = freezeCheck();
-    assertThat(
-            jdbc.queryForList(
-                "select alert_id from analysis.run_alert_origins where run_id=?",
-                Long.class,
-                retried))
-        .containsExactly(alert);
-    jdbc.update(
-        "insert into review.alert_coverage_checks(alert_id,run_id,coverage,checked_at) values(?,?,'[]',clock_timestamp())",
-        alert,
-        retried);
-    jdbc.update("update analysis.runs set status='COMPLETED' where run_id=?", retried);
-    jdbc.update(
-        "update analysis.jobs set status='COMPLETED' where job_id=(select job_id from analysis.runs where run_id=?)",
-        retried);
-    UUID unchanged = freezeCheck();
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from analysis.run_alert_origins where run_id=?",
-                Integer.class,
-                unchanged))
-        .isEqualTo(1);
-  }
-
-  @Test
-  void scope_membership_change_rechecks_without_any_new_target_or_report() {
-    long alert = firstAlert();
-    jdbc.update("delete from ingest.reporting_scope_banks where business_date='2022-09-02'");
-    UUID checking = freezeCheck();
-    assertThat(
-            jdbc.queryForList(
-                "select alert_id from analysis.run_alert_origins where run_id=?",
-                Long.class,
-                checking))
-        .containsExactly(alert);
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from analysis.input_transactions where run_id=? and input_role='TARGET'",
+                "select count(*) from analysis.source_manifest m join ingest.uploads u using(upload_id) where m.run_id=? and u.business_date='2030-01-01'",
                 Integer.class,
                 checking))
         .isZero();
@@ -487,13 +383,12 @@ class AlertPipelineTests {
     assertThat(alerts.detail(parent, null).get("version")).isEqualTo(1);
     assertThat(alerts.versions(parent)).hasSize(1);
     assertThatThrownBy(() -> alerts.detail(parent, 2)).isInstanceOf(ApiException.class);
-    runs.cancel(pending, "REPORT_CORRECTED");
     assertThat(alerts.detail(parent, null).get("transactions")).isEqualTo(old.get("transactions"));
     assertThat(alerts.versions(parent)).hasSize(1);
   }
 
   @Test
-  void completed_only_visibility_and_cancelled_evidence_remains_hidden() {
+  void completed_only_visibility_hides_prepared_evidence() {
     UUID token = UUID.randomUUID();
     jdbc.update(
         "update analysis.jobs set status='RUNNING',execution_owner=gen_random_uuid(),execution_id=? where job_id=?",
@@ -515,8 +410,6 @@ class AlertPipelineTests {
     long alert = Long.MAX_VALUE;
     assertThat(alerts.list(0, 20, null, null, null).get("totalElements")).isEqualTo(0L);
     assertThatThrownBy(() -> alerts.detail(alert, null)).isInstanceOf(ApiException.class);
-    runs.cancel(run, "REPORT_CORRECTED");
-    assertThat(alerts.list(0, 20, null, null, null).get("totalElements")).isEqualTo(0L);
   }
 
   @Test
@@ -525,8 +418,8 @@ class AlertPipelineTests {
     jdbc.update(
         "delete from analysis.input_transactions where run_id=? and tx_id=?", run, returnSeed);
     jdbc.update("delete from analysis.input_ledger where tx_id=?", returnSeed);
-    jdbc.update(
-        "update ledger.transactions set integration_status='HELD' where tx_id=?", returnSeed);
+    jdbc.update("delete from analysis.target_ownership where tx_id=?", returnSeed);
+    jdbc.update("delete from ledger.transactions where tx_id=?", returnSeed);
     try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
       runner.scan();
       assertThat(service.job(job).status()).isEqualTo("COMPLETED");
@@ -537,9 +430,8 @@ class AlertPipelineTests {
     // (single-seed shape), without any new scored target.
     long middle =
         jdbc.queryForObject(
-            "insert into core.accounts(bank_id,service_account_id,owner_id) select bank_id,?,owner_id from core.accounts where account_id=? returning account_id",
+            "insert into core.accounts(bank_id,owner_id) select bank_id,owner_id from core.accounts where account_id=? returning account_id",
             Long.class,
-            UUID.randomUUID(),
             account);
     long connecting = transfer("2022-09-03 00:10+09", "2022-09-03", receiver, middle, 1);
     report(connecting, "2022-09-03", "2022-09-03 01:00+09");
@@ -606,7 +498,7 @@ class AlertPipelineTests {
   void publish(AnalysisStageExecutor.Context context, String artifact) {
     service.tx.executeWithoutResult(
         s -> {
-          AnalysisRunService.integrationLock(jdbc);
+          AnalysisRunService.ingestLock(jdbc);
           jdbc.queryForList("select pg_advisory_xact_lock(?)", AnalysisService.RECEIPT_LOCK);
           new com.moneylaundry.api.analysis.publish.AlertPublisher(jdbc)
               .publish(context.runId(), context.executionId(), artifact);
@@ -618,35 +510,14 @@ class AlertPipelineTests {
   }
 
   @Test
-  void money_read_does_not_wait_for_an_unrelated_receipt_transaction() throws Exception {
-    long alert = firstAlert();
-    try (var connection = jdbc.getDataSource().getConnection()) {
-      connection.setAutoCommit(false);
-      try (var statement = connection.prepareStatement("select pg_advisory_xact_lock(?)")) {
-        statement.setLong(1, AnalysisService.RECEIPT_LOCK);
-        statement.execute();
-      }
-      try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
-        var read = pool.submit(() -> reviews().money(alert, 180));
-        try {
-          assertThat(read.get(3, java.util.concurrent.TimeUnit.SECONDS)).containsKey("available");
-        } finally {
-          connection.rollback();
-        }
-      }
-    }
-  }
-
-  @Test
   void star_beyond_core_cap_publishes_linked_alerts_and_replay_preserves_ownership() {
     // 99 more seeds fan out of account to distinct receivers: one star face whose
     // pieces cannot fit one core of 64, so it becomes several Alerts joined by links.
     for (int i = 1; i <= 99; i++) {
       long spokeReceiver =
           jdbc.queryForObject(
-              "insert into core.accounts(bank_id,service_account_id,owner_id) select bank_id,?,owner_id from core.accounts where account_id=? returning account_id",
+              "insert into core.accounts(bank_id,owner_id) select bank_id,owner_id from core.accounts where account_id=? returning account_id",
               Long.class,
-              UUID.randomUUID(),
               account);
       long spoke =
           transfer(
@@ -796,91 +667,69 @@ class AlertPipelineTests {
   }
 
   @Test
-  void investigated_merge_is_hidden_until_owner_accepts_and_replay_is_idempotent()
-      throws Exception {
+  void investigated_merge_is_published_at_once_keeps_staff_edits_and_notifies_both_owners() {
     long alert = firstAlert();
     long owner =
         jdbc.queryForObject(
             "select assignee_id from review.alerts where alert_id=?", Long.class, alert);
+    long other =
+        jdbc.queryForObject(
+            "select min(user_id) from core.users where role='STAFF' and user_id<>?",
+            Long.class,
+            owner);
     jdbc.update(
         "update review.alerts set review_started_at=now(),review_started_by=assignee_id where alert_id=?",
         alert);
     long source =
         jdbc.queryForObject(
-            "insert into review.alerts(assignee_id,created_at,assigned_at) values(?,now()+interval '1 hour',now()) returning alert_id",
+            "insert into review.alerts(assignee_id,created_at,assigned_at,review_started_at,review_started_by) values(?,now()+interval '1 hour',now(),now(),?) returning alert_id",
             Long.class,
-            owner);
+            other,
+            other);
     jdbc.update(
         "insert into review.alert_versions select ?,1,run_id,fingerprint,evidence,now(),now() from review.alert_versions where alert_id=? and version=1",
         source,
         alert);
     jdbc.update("update review.alerts set published_version=1 where alert_id=?", source);
+    // 사라지는 Alert에서 직원이 뺀 거래는 남는 Alert에서도 빠진 채로 유지된다.
+    jdbc.update(
+        "insert into review.alert_tx_edits(alert_id,tx_id,reason,editor_id,edited_at) values(?,?,'무관',?,now())",
+        source,
+        returnSeed,
+        other);
     contextOn("2022-09-03");
     var context = nextPreparedContext();
-    String artifact = executor("worker/analysis_entry.py").prepare(context).artifact();
-    publish(context, artifact);
-    assertThat(alerts.detail(alert, null).get("version")).isEqualTo(1);
-    assertThat(alerts.versions(alert)).hasSize(1);
-    assertThatThrownBy(() -> alerts.detail(alert, 2)).isInstanceOf(ApiException.class);
-    long proposal =
-        jdbc.queryForObject(
-            "select proposal_id from review.alert_change_proposals where target_alert_id=?",
-            Long.class,
-            alert);
-    var time =
-        new com.moneylaundry.api.common.BusinessTime(
-            jdbc,
-            service.tx,
-            new org.springframework.mock.env.MockEnvironment()
-                .withProperty("spring.profiles.active", "local"));
-    var reviews = new com.moneylaundry.api.review.ReviewService(jdbc, service.tx, time, alerts);
-    var proposals =
-        new com.moneylaundry.api.review.AlertProposalService(jdbc, service.tx, time, reviews);
-    long outsider =
-        jdbc.queryForObject(
-            "select min(user_id) from core.users where role='STAFF' and user_id<>?",
-            Long.class,
-            owner);
-    assertThatThrownBy(() -> proposals.detail(proposal, outsider)).isInstanceOf(ApiException.class);
-    var mvc =
-        org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
-                new com.moneylaundry.api.review.AlertProposalController(proposals, reviews))
-            .build();
-    String username =
-        jdbc.queryForObject("select username from core.users where user_id=?", String.class, owner);
-    mvc.perform(
-            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
-                    "/api/v1/review/alert-proposals/" + proposal)
-                .principal(() -> username))
-        .andExpect(
-            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-        .andExpect(
-            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status")
-                .value("OPEN"))
-        .andExpect(
-            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                    "$.evidence.transactions")
-                .isArray());
-    long revision =
-        jdbc.queryForObject(
-            "select revision from review.alerts where alert_id=?", Long.class, alert);
-    var vote =
-        new com.moneylaundry.api.review.AlertProposalService.Vote(
-            UUID.randomUUID(), 0, "ACCEPT", Map.of(alert, revision, source, 0L), "accept merge");
-    mvc.perform(
-            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
-                    "/api/v1/review/alert-proposals/" + proposal + "/votes")
-                .principal(() -> username)
-                .contentType("application/json")
-                .content(new tools.jackson.databind.ObjectMapper().writeValueAsString(vote)))
-        .andExpect(
-            org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-        .andExpect(
-            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status")
-                .value("ACCEPTED"));
-    assertThat(proposals.vote(proposal, owner, vote)).containsEntry("status", "ACCEPTED");
+    publish(context, executor("worker/analysis_entry.py").prepare(context).artifact());
     assertThat(alerts.detail(alert, null).get("version")).isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "select merged_into_alert_id from review.alerts where alert_id=?",
+                Long.class,
+                source))
+        .isEqualTo(alert);
+    assertThat(
+            jdbc.queryForObject(
+                "select alert_id from review.alert_tx_edits where tx_id=?", Long.class, returnSeed))
+        .isEqualTo(alert);
+    assertThat(
+            jdbc.queryForObject(
+                "select state from review.current_members where case_id=? and tx_id=?",
+                String.class,
+                alert,
+                returnSeed))
+        .isEqualTo("EXCLUDED");
+    assertThat(
+            jdbc.queryForList(
+                "select user_id from review.notifications where kind='MERGED' order by user_id",
+                Long.class))
+        .containsExactlyInAnyOrder(owner, other);
+    var repeat = nextPreparedContext();
+    publish(repeat, executor("worker/analysis_entry.py").prepare(repeat).artifact());
     assertThat(alerts.versions(alert)).hasSize(2);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from review.events where action='MERGED'", Integer.class))
+        .isEqualTo(1);
   }
 
   @Test
@@ -892,21 +741,11 @@ class AlertPipelineTests {
     jdbc.update(
         "update review.alerts set review_started_at=now(),review_started_by=assignee_id where alert_id=?",
         alert);
-    long group =
-        jdbc.queryForObject(
-            "insert into review.alert_groups(alert_id,label,evidence_version) values(?,'investigating',1) returning group_id",
-            Long.class,
-            alert);
     jdbc.update(
-        "insert into review.alert_members(group_id,alert_id,tx_id,evidence_version,review_role,state,decision) values(?,?,?,1,'SUBJECT','DECIDED','NORMAL')",
-        group,
+        "insert into review.alert_tx_edits(alert_id,tx_id,reason,editor_id,edited_at) values(?,?,'무관',?,now())",
         alert,
-        target);
-    jdbc.update(
-        "insert into review.alert_members(group_id,alert_id,tx_id,evidence_version,review_role,state) values(?,?,?,1,'CONTEXT','EXCLUDED')",
-        group,
-        alert,
-        returnSeed);
+        returnSeed,
+        owner);
     long added = seedOn("2022-09-03");
     var context = nextPreparedContext();
     promote(context, added);
@@ -915,26 +754,14 @@ class AlertPipelineTests {
     assertThat(alerts.detail(alert, null).get("version")).isEqualTo(2);
     assertThat(
             jdbc.queryForObject(
-                "select count(*) from review.alert_change_proposals", Integer.class))
-        .isZero();
-    assertThat(
-            jdbc.queryForMap(
-                "select state,decision,evidence_version from review.alert_members where alert_id=? and tx_id=?",
-                alert,
-                target))
-        .containsEntry("state", "DECIDED")
-        .containsEntry("decision", "NORMAL")
-        .containsEntry("evidence_version", 1);
-    assertThat(
-            jdbc.queryForObject(
-                "select state from review.alert_members where alert_id=? and tx_id=?",
+                "select state from review.current_members where case_id=? and tx_id=?",
                 String.class,
                 alert,
                 returnSeed))
         .isEqualTo("EXCLUDED");
     assertThat(
             jdbc.queryForMap(
-                "select state,decision,evidence_version from review.alert_members where alert_id=? and tx_id=?",
+                "select state,decision,evidence_version from review.current_members where case_id=? and tx_id=?",
                 alert,
                 added))
         .containsEntry("state", "PENDING")
@@ -985,16 +812,6 @@ class AlertPipelineTests {
         .isTrue();
   }
 
-  com.moneylaundry.api.review.ReviewService reviews() {
-    var time =
-        new com.moneylaundry.api.common.BusinessTime(
-            jdbc,
-            service.tx,
-            new org.springframework.mock.env.MockEnvironment()
-                .withProperty("spring.profiles.active", "local"));
-    return new com.moneylaundry.api.review.ReviewService(jdbc, service.tx, time, alerts);
-  }
-
   @Test
   void closed_flow_creates_one_followup_and_repeated_evidence_reuses_it() {
     long parent = firstAlert();
@@ -1034,258 +851,6 @@ class AlertPipelineTests {
   }
 
   @Test
-  void held_fact_is_not_a_confirmed_withdrawal() {
-    long alert = firstAlert();
-    jdbc.update("update ledger.transactions set integration_status='HELD' where tx_id=?", target);
-    reviseReportsOf(target);
-    var context = nextPreparedContext();
-    publish(context, executor("worker/analysis_entry.py").prepare(context).artifact());
-    assertThat(
-            jdbc.queryForObject(
-                "select status from review.alerts where alert_id=?", String.class, alert))
-        .isEqualTo("OPEN");
-    assertThat(alerts.versions(alert)).hasSize(1);
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from review.alert_change_proposals", Integer.class))
-        .isZero();
-  }
-
-  com.moneylaundry.api.review.AlertProposalService proposals() {
-    var time =
-        new com.moneylaundry.api.common.BusinessTime(
-            jdbc,
-            service.tx,
-            new org.springframework.mock.env.MockEnvironment()
-                .withProperty("spring.profiles.active", "local"));
-    return new com.moneylaundry.api.review.AlertProposalService(jdbc, service.tx, time, reviews());
-  }
-
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-  void corrected_core_withdrawal_preserves_judgments_and_removes_only_current_scope(
-      boolean started) {
-    long alert = firstAlert();
-    long owner =
-        jdbc.queryForObject(
-            "select assignee_id from review.alerts where alert_id=?", Long.class, alert);
-    if (started) {
-      jdbc.update(
-          "update review.alerts set review_started_at=now(),review_started_by=assignee_id where alert_id=?",
-          alert);
-      long group =
-          jdbc.queryForObject(
-              "insert into review.alert_groups(alert_id,label,evidence_version) values(?,'reviewed',1) returning group_id",
-              Long.class,
-              alert);
-      jdbc.update(
-          "insert into review.alert_members(group_id,alert_id,tx_id,evidence_version,review_role,state,decision) values(?,?,?,1,'SUBJECT','DECIDED','NORMAL')",
-          group,
-          alert,
-          target);
-    }
-    // Both PASS legs are corrected away, so no valid core remains.
-    jdbc.update(
-        "update ledger.transactions set integration_status='SUPERSEDED' where tx_id in (?,?)",
-        target,
-        returnSeed);
-    reviseReportsOf(target, returnSeed);
-    var context = nextPreparedContext();
-    publish(context, executor("worker/analysis_entry.py").prepare(context).artifact());
-    if (started) {
-      assertThat(alerts.detail(alert, null).get("version")).isEqualTo(1);
-      long proposal =
-          jdbc.queryForObject(
-              "select proposal_id from review.alert_change_proposals where target_alert_id=?",
-              Long.class,
-              alert);
-      long revision =
-          jdbc.queryForObject(
-              "select revision from review.alerts where alert_id=?", Long.class, alert);
-      assertThat(
-              proposals()
-                  .vote(
-                      proposal,
-                      owner,
-                      new com.moneylaundry.api.review.AlertProposalService.Vote(
-                          UUID.randomUUID(),
-                          0,
-                          "ACCEPT",
-                          Map.of(alert, revision),
-                          "정정으로 사라진 근거 확인")))
-          .containsEntry("status", "ACCEPTED");
-      assertThat(
-              jdbc.queryForMap(
-                  "select state,decision,evidence_version from review.alert_members where alert_id=? and tx_id=?",
-                  alert,
-                  target))
-          .containsEntry("state", "DECIDED")
-          .containsEntry("decision", "NORMAL")
-          .containsEntry("evidence_version", 1);
-      assertThat((List<?>) reviews().detail(alert).get("withdrawnMembers")).hasSize(1);
-    }
-    assertThat(jdbc.queryForMap("select status,outcome from review.alerts where alert_id=?", alert))
-        .containsEntry("status", "CLOSED")
-        .containsEntry("outcome", "SCOPE_CLEARED");
-    assertThat(
-            jdbc.queryForObject(
-                "select (summary->>'txCount')::int from review.alerts where alert_id=?",
-                Integer.class,
-                alert))
-        .isZero();
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from review.effective_members where case_id=?",
-                Integer.class,
-                alert))
-        .isZero();
-    assertThat(((Map<?, ?>) reviews().detail(alert).get("summary")).get("txCount")).isEqualTo(0);
-    assertThat(alerts.versions(alert)).hasSize(2);
-    var repeat = nextPreparedContext();
-    publish(repeat, executor("worker/analysis_entry.py").prepare(repeat).artifact());
-    assertThat(alerts.versions(alert)).hasSize(2);
-  }
-
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(
-      strings = {"ACCEPT", "REJECT", "STALE_FACT", "STALE_CASE"})
-  void multi_owner_merge_requires_current_unanimous_approval(String outcome) {
-    long alert = firstAlert();
-    long owner =
-        jdbc.queryForObject(
-            "select assignee_id from review.alerts where alert_id=?", Long.class, alert);
-    long other =
-        jdbc.queryForObject(
-            "select min(user_id) from core.users where role='STAFF' and user_id<>?",
-            Long.class,
-            owner);
-    jdbc.update(
-        "update review.alerts set review_started_at=now(),review_started_by=assignee_id where alert_id=?",
-        alert);
-    long source =
-        jdbc.queryForObject(
-            "insert into review.alerts(assignee_id,created_at,assigned_at) values(?,now()+interval '1 hour',now()) returning alert_id",
-            Long.class,
-            other);
-    jdbc.update(
-        "insert into review.alert_versions select ?,1,run_id,fingerprint,evidence,now(),now() from review.alert_versions where alert_id=? and version=1",
-        source,
-        alert);
-    jdbc.update("update review.alerts set published_version=1 where alert_id=?", source);
-    var context = nextPreparedContext();
-    publish(context, executor("worker/analysis_entry.py").prepare(context).artifact());
-    long proposal =
-        jdbc.queryForObject(
-            "select proposal_id from review.alert_change_proposals where target_alert_id=?",
-            Long.class,
-            alert);
-    long revision =
-        jdbc.queryForObject(
-            "select revision from review.alerts where alert_id=?", Long.class, alert);
-    var firstVote =
-        new com.moneylaundry.api.review.AlertProposalService.Vote(
-            UUID.randomUUID(), 0, "ACCEPT", Map.of(alert, revision), "첫 담당자 확인");
-    assertThat(proposals().vote(proposal, owner, firstVote)).containsEntry("status", "OPEN");
-    assertThat(proposals().vote(proposal, owner, firstVote)).containsEntry("status", "OPEN");
-    assertThat(alerts.detail(alert, null).get("version")).isEqualTo(1);
-    assertThat(
-            jdbc.queryForObject(
-                "select merged_into_alert_id from review.alerts where alert_id=?",
-                Long.class,
-                source))
-        .isNull();
-    if ("STALE_FACT".equals(outcome))
-      jdbc.update(
-          "update ledger.transactions set integration_status='SUPERSEDED' where tx_id=?", target);
-    if ("STALE_CASE".equals(outcome))
-      jdbc.update("update review.alerts set revision=revision+1 where alert_id=?", source);
-    var lastVote =
-        new com.moneylaundry.api.review.AlertProposalService.Vote(
-            UUID.randomUUID(),
-            1,
-            "REJECT".equals(outcome) ? "REJECT" : "ACCEPT",
-            Map.of(source, 0L),
-            "두 번째 담당자 확인");
-    if (outcome.startsWith("STALE")) {
-      assertThatThrownBy(() -> proposals().vote(proposal, other, lastVote))
-          .isInstanceOf(ApiException.class);
-      assertThat(
-              jdbc.queryForObject(
-                  "select status from review.alert_change_proposals where proposal_id=?",
-                  String.class,
-                  proposal))
-          .isEqualTo("SUPERSEDED");
-    } else {
-      assertThat(proposals().vote(proposal, other, lastVote))
-          .containsEntry("status", "ACCEPT".equals(outcome) ? "ACCEPTED" : "REJECTED");
-    }
-    assertThat(alerts.detail(alert, null).get("version"))
-        .isEqualTo("ACCEPT".equals(outcome) ? 2 : 1);
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from review.events where action='MERGED'", Integer.class))
-        .isEqualTo("ACCEPT".equals(outcome) ? 1 : 0);
-    if (Set.of("REJECT", "STALE_CASE").contains(outcome)) {
-      var repeated = nextPreparedContext();
-      publish(repeated, executor("worker/analysis_entry.py").prepare(repeated).artifact());
-      assertThat(
-              jdbc.queryForObject(
-                  "select count(*) from review.alert_change_proposals", Integer.class))
-          .isEqualTo(1);
-      if ("REJECT".equals(outcome)) {
-        assertThat(
-                jdbc.queryForObject(
-                    "select status from review.alert_change_proposals where proposal_id=?",
-                    String.class,
-                    proposal))
-            .isEqualTo("REJECTED");
-      } else {
-        assertThat(
-                jdbc.queryForMap(
-                    "select status,generation from review.alert_change_proposals where proposal_id=?",
-                    proposal))
-            .containsEntry("status", "OPEN")
-            .containsEntry("generation", 2);
-        assertThat(
-                jdbc.queryForObject(
-                    "select count(*) from review.alert_proposal_cases where proposal_id=? and response='PENDING'",
-                    Integer.class,
-                    proposal))
-            .isEqualTo(2);
-        assertThat(
-                jdbc.queryForObject(
-                    "select count(*) from review.events where action='PROPOSAL_SUPERSEDED' and snapshot ? 'votes'",
-                    Integer.class))
-            .isPositive();
-        assertThat(
-                jdbc.queryForObject(
-                    "select v.run_id from review.alert_change_proposals p join review.alert_versions v on v.alert_id=p.target_alert_id and v.version=p.proposed_version where proposal_id=?",
-                    UUID.class,
-                    proposal))
-            .isEqualTo(repeated.runId());
-        assertThat(
-                proposals()
-                    .vote(
-                        proposal,
-                        owner,
-                        new com.moneylaundry.api.review.AlertProposalService.Vote(
-                            UUID.randomUUID(), 3, "ACCEPT", Map.of(alert, revision), "새 제안 확인")))
-            .containsEntry("status", "OPEN");
-        assertThat(
-                proposals()
-                    .vote(
-                        proposal,
-                        other,
-                        new com.moneylaundry.api.review.AlertProposalService.Vote(
-                            UUID.randomUUID(), 4, "ACCEPT", Map.of(source, 1L), "새 제안 동의")))
-            .containsEntry("status", "ACCEPTED");
-        assertThat(alerts.detail(alert, null).get("version")).isEqualTo(3);
-        assertThat(alerts.versions(alert)).hasSize(2);
-      }
-    }
-  }
-
-  @Test
   void staff_change_between_preparation_and_publication_rejects_entire_plan() {
     long alert = firstAlert();
     long added = seedOn("2022-09-03");
@@ -1299,21 +864,18 @@ class AlertPipelineTests {
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("ALERT_BASELINE_CHANGED");
     assertThat(alerts.detail(alert, null).get("version")).isEqualTo(1);
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from review.alert_change_proposals", Integer.class))
-        .isZero();
   }
 
   @Test
-  void changed_report_manifest_rejects_automatic_addition_before_any_publication() {
+  void changed_file_manifest_rejects_automatic_addition_before_any_publication() {
     long alert = firstAlert();
     long added = seedOn("2022-09-03");
     var context = nextPreparedContext();
     promote(context, added);
     String artifact = executor("worker/analysis_entry.py").prepare(context).artifact();
+    // A file received before the run's cutoff appears after the freeze: the input is stale.
     jdbc.update(
-        "update ingest.report_sets set generation=generation+1 where business_date='2022-09-03'");
+        "insert into ingest.uploads(file_name,file_hash,size_bytes,status,business_date,received_at) values('late.csv',repeat('c',64),1,'COMPLETED','2022-08-01','2022-09-03 12:00+09')");
     assertThatThrownBy(() -> publish(context, artifact))
         .isInstanceOfSatisfying(
             AnalysisFailure.class,
@@ -1363,19 +925,14 @@ class AlertPipelineTests {
     assertThat(query.get("firstAt")).isEqualTo("2022-09-01T14:30:00+00:00");
     assertThat(query.get("lastAt")).isEqualTo("2022-09-04T01:00:00+00:00");
 
-    // Context is read from the current ledger: only ACTIVE rows of a focal account inside
-    // the window and outside the core count, without a new evidence version.
+    // Context is read from the current ledger: only rows of a focal account inside the window
+    // and outside the core count, without a new evidence version.
     transfer("2022-09-03 12:00+09", "2022-09-03", receiver, account, 5);
-    long held = transfer("2022-09-03 13:00+09", "2022-09-03", account, receiver, 5);
-    jdbc.update("update ledger.transactions set integration_status='HELD' where tx_id=?", held);
     transfer("2022-09-05 12:00+09", "2022-09-05", account, receiver, 5);
     var summary = (Map<?, ?>) alerts.detail(alert, null).get("summary");
     assertThat(summary.get("contextCount")).isEqualTo(1L);
     assertThat(summary.get("sealedAfter")).isEqualTo("2022-09-16T14:30:00Z");
     assertThat(alerts.versions(alert)).hasSize(2);
-    var review = (Map<?, ?>) reviews().detail(alert).get("summary");
-    assertThat(review.get("contextCount")).isEqualTo(1L);
-    assertThat(review.get("sealedAfter")).isEqualTo("2022-09-16T14:30:00Z");
     // The list keeps its documented summary fields only.
     var listed = (List<Map<String, Object>>) alerts.list(0, 20, null, null, null).get("content");
     assertThat(

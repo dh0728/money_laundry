@@ -22,17 +22,21 @@ public class DemoResetService {
   public static final String TABLES =
       String.join(
           ",",
+          "rules.hit_transactions",
+          "rules.hits",
+          "rules.execution_recipients",
+          "rules.executions",
+          "rules.backtest_subjects",
+          "rules.backtests",
           "analysis.alert_plans",
-          "review.alert_proposal_cases",
-          "review.alert_change_proposals",
+          "review.ai_reports",
+          "review.judgments",
+          "review.work_requests",
+          "review.alert_tx_edits",
           "review.alert_lineage",
           "review.event_recipients",
-          "review.episode_members",
           "review.episode_alerts",
-          "review.alert_members",
-          "review.alert_groups",
           "review.notification_reads",
-          "review.requests",
           "review.events",
           "review.episodes",
           "analysis.alert_origin_ledger",
@@ -43,46 +47,28 @@ public class DemoResetService {
           "analysis.source_manifest",
           "analysis.input_coverage",
           "analysis.score_ledger",
-          "analysis.fact_ledger",
-          "analysis.input_report_sets",
           "analysis.input_ledger",
           "analysis.target_ownership",
           "analysis.current_scores",
           "analysis.scores",
           "analysis.features",
           "analysis.input_transactions",
-          "analysis.cancel_outbox",
           "analysis.model_tasks",
           "analysis.model_requests",
           "analysis.stage_results",
-          "analysis.run_replacements",
           "analysis.runs",
           "analysis.receipts",
-          "analysis.selected_versions",
           "analysis.failures",
           "analysis.jobs",
           "evaluation.transaction_labels",
-          "ledger.transaction_reports",
           "ledger.transactions",
-          "evaluation.report_labels",
-          "private.bank_report_payloads",
-          "private.bank_reports",
-          "ingest.integration_attempt_versions",
-          "ingest.integration_attempts",
-          "ingest.correction_errors",
-          "ingest.correction_uploads",
-          "ingest.correction_requests",
-          "ingest.report_versions",
-          "ingest.report_sets",
-          "ingest.reporting_scope_banks",
-          "ingest.reporting_scopes",
           "private.account_identities",
           "core.accounts",
           "private.owner_identities",
           "core.owners",
           "ingest.uploads");
   public static final String DASHBOARD_TABLES =
-      "ops.dashboard_refresh_state,ops.dashboard_dirty,ops.dashboard_model_counts,ops.dashboard_case_items,ops.dashboard_case_counts,ops.dashboard_report_counts,ops.dashboard_delivery_days";
+      "ops.dashboard_refresh_state,ops.dashboard_dirty,ops.dashboard_model_counts,ops.dashboard_tx_hours,ops.dashboard_score_points,ops.dashboard_first_seen,ops.dashboard_case_items,ops.dashboard_case_counts,ops.dashboard_report_counts,ops.dashboard_delivery_days";
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final BusinessTime time;
@@ -106,22 +92,41 @@ public class DemoResetService {
             actor))) throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "관리자 전용 기능입니다.");
   }
 
+  // Index-backed maxima: new uploads, transactions, jobs, Alerts/Episodes or review events change
+  // it.
+  private static final String MARKERS =
+      """
+      select concat_ws(':',
+        (select max(upload_id) from ingest.uploads),
+        (select max(tx_id) from ledger.transactions),
+        (select max(job_id) from analysis.jobs),
+        (select max(alert_id) from review.alerts),
+        (select max(episode_id) from review.episodes),
+        (select max(event_id) from review.events))
+      """;
+
+  /**
+   * Planner row estimates, not exact counts: an exact count(*) reads every target table and grew
+   * past the proxy timeout (dev 16 days: 92 s). A table never analyzed (-1) is counted exactly.
+   */
   private Map<String, Long> counts() {
     var counts = new LinkedHashMap<String, Long>();
-    for (String table : TABLES.split(","))
-      counts.put(table, jdbc.queryForObject("select count(*) from " + table, Long.class));
+    for (String table : TABLES.split(",")) {
+      long estimate =
+          jdbc.queryForObject(
+              "select reltuples::bigint from pg_class where oid=?::regclass", Long.class, table);
+      counts.put(
+          table,
+          estimate >= 0
+              ? estimate
+              : jdbc.queryForObject("select count(*) from " + table, Long.class));
+    }
     return counts;
   }
 
-  private String fingerprint(Map<String, Long> counts) {
+  private String fingerprint() {
     try {
-      String value =
-          json.writeValueAsString(counts)
-              + ":"
-              + time.view().get("revision")
-              + ":"
-              + jdbc.queryForObject(
-                  "select coalesce(max(job_id),0) from ops.work_items", Long.class);
+      String value = jdbc.queryForObject(MARKERS, String.class) + ":" + time.view().get("revision");
       return HexFormat.of()
           .formatHex(
               MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
@@ -132,8 +137,7 @@ public class DemoResetService {
 
   public Map<String, Object> preview(long actor) {
     admin(actor);
-    var counts = counts();
-    return Map.of("counts", counts, "snapshot", fingerprint(counts), "clock", time.view());
+    return Map.of("counts", counts(), "snapshot", fingerprint(), "clock", time.view());
   }
 
   public record ResetInput(UUID requestId, String snapshot, String confirmation) {}
@@ -172,8 +176,7 @@ public class DemoResetService {
                     "select exists(select 1 from ops.resets where status<>'COMPLETED')",
                     Boolean.class)))
               throw conflict("RESET_CLEANUP_PENDING", "이전 초기화의 파일 정리를 먼저 완료하세요.");
-            var counts = counts();
-            if (!fingerprint(counts).equals(input.snapshot()))
+            if (!fingerprint().equals(input.snapshot()))
               throw conflict("RESET_PREVIEW_STALE", "데이터가 변경됐습니다. 삭제 대상을 다시 확인하세요.");
             if (Boolean.TRUE.equals(
                 jdbc.queryForObject(
@@ -231,7 +234,7 @@ public class DemoResetService {
                 input.requestId(),
                 actor,
                 scope,
-                json.writeValueAsString(counts));
+                json.writeValueAsString(counts()));
             objects.forEach(
                 (key, prefix) ->
                     jdbc.update(
@@ -253,6 +256,9 @@ public class DemoResetService {
                     + " continue identity restrict");
             jdbc.update(
                 "update core.users set last_assigned_at=null where last_assigned_at is not null");
+            // 룰 정의·버전·이력은 남긴다. 운영·시험 운영 중인 버전은 초기화 뒤 첫 분석부터 다시 돈다.
+            jdbc.update(
+                "update rules.rule_versions set eval_from_seq=0 where eval_from_seq is not null");
             // The source and read models are both empty. Remove truncate invalidations atomically.
             jdbc.update("delete from ops.dashboard_dirty");
             jdbc.update(

@@ -67,9 +67,9 @@ class LifecycleTests(unittest.TestCase):
     def test_scores_and_facts_change_without_membership_change(self):
         old = evidence([1], [2])
         new = evidence([1], [2], facts='amount or selected score changed')
-        for started, action in ((False, Action.UPDATE), (True, Action.PROPOSE)):
+        for started in (False, True):
             plan, = self.plans([case(8, old, started=started)], [new])
-            self.assertEqual(plan.action, action)
+            self.assertEqual(plan.action, Action.UPDATE)
 
     def test_new_evidence_updates_one_unstarted_case(self):
         plan, = self.plans([case(8, evidence([1], [2]))], [evidence([1], [2, 3])])
@@ -81,13 +81,6 @@ class LifecycleTests(unittest.TestCase):
                           [evidence([1], [2, 3])])
         self.assertEqual(plan.action, Action.UPDATE)
         self.assertEqual(plan.recipient_ids, (7,))
-
-    def test_corrected_fact_removal_still_requires_investigator_approval(self):
-        plan, = self.plans([case(8, evidence([1], [2], [3]), started=True)],
-                          [evidence([1], [2])],
-                          validity=Validity(frozenset({3}), frozenset({3})))
-        self.assertEqual(plan.action, Action.PROPOSE)
-        self.assertEqual(plan.reason, 'REPORT_CORRECTED')
 
     def test_merge_keeps_earliest_creation_not_smallest_id_and_both_owners(self):
         left = case(10, evidence([1], [2]), owner=7, age=2)
@@ -105,10 +98,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(plan.target_alert_id, 10)
         self.assertEqual(plan.recipient_ids, (7,))
 
-    def test_one_investigation_protects_entire_component_from_copying(self):
+    def test_investigated_case_merges_at_once(self):
         plan, = self.plans([case(1, evidence([1], [2]), started=True),
                             case(2, evidence([3], [4]))], [evidence([1, 3], [2, 4])])
-        self.assertEqual(plan.action, Action.PROPOSE)
+        self.assertEqual(plan.action, Action.MERGE)
         self.assertEqual(plan.case_ids, (1, 2))
 
     def test_split_graphs_touching_one_case_produce_one_operation(self):
@@ -228,39 +221,12 @@ class LifecycleTests(unittest.TestCase):
     def test_missing_graph_is_not_evidence_withdrawal(self):
         plan, = self.plans([case(1, evidence([1], [2]))], [])
         self.assertEqual(plan.action, Action.NOOP)
-        self.assertEqual(plan.invalid_tx_ids, frozenset())
 
-    def test_complete_correction_withdraws_unstarted_and_proposes_started(self):
-        validity = Validity(frozenset({1, 2}), frozenset({2}))
-        for started, expected in ((False, Action.WITHDRAW), (True, Action.PROPOSE)):
-            plan, = self.plans([case(1, evidence([1], [2]), started=started)], [], validity=validity)
-            self.assertEqual(plan.action, expected)
-            self.assertEqual(plan.reason, 'EVIDENCE_WITHDRAWN')
-
-    def test_incomplete_core_checks_cannot_auto_withdraw(self):
-        plan, = self.plans([case(1, evidence([1], [2]))], [],
-                           validity=Validity(frozenset({2}), frozenset({2})))
-        self.assertEqual(plan.action, Action.NOOP)
-        self.assertEqual(plan.reason, 'INCOMPLETE_VALIDITY')
-
-    def test_score_decline_is_proposal_not_report_withdrawal_even_unstarted(self):
+    def test_score_decline_updates_case(self):
         plan, = self.plans([case(1, evidence([1], [2]))], [],
                            validity=Validity(reassessment_ids=frozenset({1})))
-        self.assertEqual(plan.action, Action.PROPOSE)
+        self.assertEqual(plan.action, Action.UPDATE)
         self.assertEqual(plan.reason, 'SCORE_OR_POLICY_REASSESSMENT')
-
-    def test_partial_correction_with_remaining_relation_updates_without_split(self):
-        old = evidence([1, 3], [2, 4], witnesses=[Witness('FLOW', (1, 2)), Witness('FLOW', (3, 4))])
-        plan, = self.plans([case(1, old)], [],
-                           validity=Validity(frozenset({1, 2, 3, 4}), frozenset({2})))
-        self.assertEqual(plan.action, Action.UPDATE)
-        self.assertEqual(plan.reason, 'REPORT_CORRECTED')
-
-    def test_invalid_context_is_removed_without_withdrawing_valid_core(self):
-        plan, = self.plans([case(1, evidence([1], [2], [3]))], [],
-                           validity=Validity(frozenset({3}), frozenset({3})))
-        self.assertEqual(plan.action, Action.UPDATE)
-        self.assertEqual(plan.invalid_tx_ids, frozenset({3}))
 
     def test_complete_composed_digest_suppresses_false_updates_from_split(self):
         old = case(1, evidence([1, 3], [2, 4]))
@@ -329,7 +295,7 @@ class LifecycleTests(unittest.TestCase):
         invalid_cases = [
             ([old, old], [graph], {}),
             ([replace(old, created_at=NOW.replace(tzinfo=None))], [graph], {}),
-            ([replace(old, excluded_tx_ids=frozenset({1}))], [graph], {}),
+            ([replace(old, excluded_tx_ids=frozenset({9}))], [graph], {}),
             ([replace(old, merged_into_alert_id=1)], [graph], {}),
             ([replace(old, merged_into_alert_id=2)], [graph], {}),
             ([replace(old, ancestor_ids=frozenset({1}))], [graph], {}),
@@ -339,9 +305,6 @@ class LifecycleTests(unittest.TestCase):
             ([old], [replace(graph, context_ids=frozenset({1}))], {}),
             ([old], [replace(graph, witnesses=())], {}),
             ([old], [replace(graph, witnesses=(Witness('FLOW', (1, 3)),))], {}),
-            ([old], [graph], {'validity': Validity(invalid_ids=frozenset({2}))}),
-            ([old], [graph], {'validity': Validity(frozenset({2}), frozenset({2}))}),
-            ([old], [], {'validity': Validity(frozenset({1}), frozenset({1}), frozenset({1}))}),
         ]
         for cases, graphs, options in invalid_cases:
             with self.subTest(cases=cases, graphs=graphs, options=options):

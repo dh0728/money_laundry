@@ -1,0 +1,60 @@
+.scroll-stack {
+  position: relative;
+  width: 100%;
+}
+
+.scroll-stack--contained {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.scroll-stack__inner {
+  position: relative;
+  padding-inline: clamp(var(--scroll-stack-inline-inset-min), var(--scroll-stack-inline-inset-fluid), var(--scroll-stack-inline-inset-max));
+  padding-block-start: var(--scroll-stack-start-inset, var(--scroll-stack-default-start-inset, 0px));
+}
+
+.scroll-stack__gap {
+  height: max(0px, var(--scroll-stack-gap));
+  margin-top: min(0px, var(--scroll-stack-gap));
+}
+
+.scroll-stack__slot {
+  position: sticky;
+  top: var(--scroll-stack-slot-top);
+  margin-bottom: var(--scroll-stack-slot-margin);
+  z-index: var(--scroll-stack-slot-layer);
+}
+
+.scroll-stack__end {
+  height: var(--scroll-stack-end-height, auto);
+}
+
+.scroll-stack-card {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--scroll-stack-card-height);
+  padding: var(--scroll-stack-card-inset);
+  border-radius: var(--scroll-stack-card-radius);
+  background: light-dark(var(--aml-white-100), var(--scroll-stack-card-dark-surface));
+  color: light-dark(var(--scroll-stack-card-dark-surface), var(--aml-gray-095));
+  box-shadow:
+    0 0 0 var(--aml-stroke-divider) var(--scroll-stack-card-outline),
+    0 calc(-1 * var(--aml-space-12)) var(--aml-space-40) calc(-1 * var(--aml-space-16)) var(--scroll-stack-card-shadow),
+    0 var(--aml-space-24) var(--aml-space-48) calc(-1 * var(--aml-space-24)) var(--aml-black-040);
+  transform: var(--scroll-stack-card-transform, none);
+  filter: var(--scroll-stack-card-filter, none);
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+
+.scroll-stack-card__shade {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--aml-black-100);
+  opacity: var(--scroll-stack-dim, 0);
+  pointer-events: none;
+}

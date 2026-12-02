@@ -1,0 +1,144 @@
+.status-mark {
+  --sm-size: var(--aml-size-icon);
+  --sm-stroke: var(--aml-stroke-status-icon);
+  --sm-color: currentColor;
+  --sm-done: var(--status-positive-accent);
+  --sm-error: var(--status-danger-accent);
+  --sm-fill: var(--aml-opacity-status-fill);
+  --sm-font: var(--aml-type-status-label-size);
+  --sm-draw: var(--aml-duration-status-reveal);
+  --sm-strike-delay: var(--aml-duration-normal);
+  --sm-check-delay: var(--aml-duration-fast);
+  --sm-label-o: var(--aml-opacity-status-label);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--sm-size) * 0.5);
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.status-mark__glyph {
+  inline-size: var(--ui-icon-size, var(--sm-size));
+  block-size: var(--ui-icon-size, var(--sm-size));
+  flex: none;
+  overflow: visible;
+  color: var(--sm-color);
+  transition: color var(--aml-duration-feedback-transition) ease;
+}
+
+.status-mark[data-status='done'] .status-mark__glyph {
+  color: var(--sm-done);
+}
+
+.status-mark[data-status='failed'] .status-mark__glyph {
+  color: var(--sm-error);
+}
+
+.status-mark__track {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: var(--sm-stroke);
+  fill-opacity: 0;
+  stroke-opacity: 0;
+  transition:
+    fill-opacity var(--aml-duration-normal) ease,
+    stroke-opacity var(--aml-duration-feedback-transition) ease;
+}
+
+.status-mark[data-status='running'] .status-mark__track {
+  stroke-opacity: var(--aml-opacity-progress-track);
+}
+
+.status-mark[data-status='done'] .status-mark__track,
+.status-mark[data-status='failed'] .status-mark__track {
+  fill-opacity: var(--sm-fill);
+}
+
+.status-mark__ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--sm-stroke);
+  stroke-linecap: round;
+  opacity: var(--aml-content-muted-strength);
+  transition: opacity var(--aml-duration-feedback-transition) ease;
+}
+
+.status-mark[data-status='running'] .status-mark__ring,
+.status-mark[data-status='done'] .status-mark__ring,
+.status-mark[data-status='failed'] .status-mark__ring {
+  opacity: 1;
+}
+
+.status-mark__check,
+.status-mark__cross {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--sm-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: var(--aml-path-length-unit) calc(2 * var(--aml-path-length-unit));
+  stroke-dashoffset: calc(1.05 * var(--aml-path-length-unit));
+  opacity: 0;
+  transition:
+    stroke-dashoffset var(--aml-duration-control-transition) var(--aml-ease-decelerate),
+    opacity var(--aml-duration-instant) linear var(--aml-duration-control-transition);
+}
+
+.status-mark[data-status='done'] .status-mark__check,
+.status-mark[data-status='failed'] .status-mark__cross,
+.status-mark[data-status='cancelled'] .status-mark__cross {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition:
+    stroke-dashoffset var(--sm-draw) var(--aml-ease-decelerate) var(--sm-check-delay),
+    opacity var(--aml-duration-instant) linear var(--sm-check-delay);
+}
+
+.status-mark__label {
+  position: relative;
+  color: var(--sm-color);
+  font-size: var(--sm-font);
+  line-height: var(--aml-type-status-line-height);
+  opacity: var(--sm-label-o);
+  transition: opacity var(--aml-duration-feedback-transition) ease;
+}
+
+.status-mark[data-status='running'] .status-mark__label,
+.status-mark[data-status='failed'] .status-mark__label {
+  opacity: 1;
+}
+
+.status-mark[data-status='done'] {
+  --sm-label-o: var(--aml-opacity-secondary-label);
+}
+
+.status-mark[data-status='cancelled'] {
+  --sm-label-o: var(--aml-content-muted-strength);
+}
+
+.status-mark__strike {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: var(--aml-stroke-divider);
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+  translate: 0 -50%;
+  pointer-events: none;
+  transition: transform var(--aml-duration-control-transition) var(--aml-ease-decelerate);
+}
+
+.status-mark[data-status='done'][data-strike] .status-mark__strike {
+  transform: scaleX(1);
+  transition: transform var(--aml-duration-status-strike) var(--aml-ease-decelerate) var(--sm-strike-delay);
+}
+
+.status-mark[data-motion-reduced] :is(.status-mark__glyph, .status-mark__track, .status-mark__ring,
+  .status-mark__check, .status-mark__cross, .status-mark__label),
+.status-mark[data-motion-reduced][data-strike] .status-mark__strike {
+  transition: none;
+}

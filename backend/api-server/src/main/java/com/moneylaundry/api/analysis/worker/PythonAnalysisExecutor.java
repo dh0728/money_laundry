@@ -4,6 +4,7 @@ import com.moneylaundry.api.analysis.AnalysisDeferred;
 import com.moneylaundry.api.analysis.AnalysisFailure;
 import com.moneylaundry.api.analysis.AnalysisStage;
 import com.moneylaundry.api.analysis.AnalysisStageExecutor;
+import com.moneylaundry.api.rules.engine.RuleRunStep;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -31,9 +32,15 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
   private final String mode;
   private final String storage;
   private java.util.Map<String, String> remoteEnvironment = java.util.Map.of();
-  private java.util.Map<String, String> ingestEnvironment = java.util.Map.of();
   private String analysisUser = "";
   private String analysisPassword = "";
+  private RuleRunStep ruleRunStep;
+
+  /** 룰 일일 실행. ALERTS 단계에서 워커를 띄우기 직전에 돈다. */
+  @Autowired
+  void configureRules(RuleRunStep step) {
+    ruleRunStep = step;
+  }
 
   @Autowired
   public void configureDatabase(
@@ -41,24 +48,6 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
       @Value("${app.worker.db-password:}") String password) {
     analysisUser = username;
     analysisPassword = password;
-  }
-
-  @Autowired
-  void configureIngest(
-      @Value("${app.ingest.encryption-key:}") String encryption,
-      @Value("${app.ingest.search-key:}") String search,
-      @Value("${app.ingest.key-version:}") String version,
-      @Value("${app.ingest.fx-rate-version}") String fxVersion) {
-    ingestEnvironment =
-        java.util.Map.of(
-            "INGEST_ENCRYPTION_KEY",
-            encryption,
-            "INGEST_SEARCH_KEY",
-            search,
-            "INGEST_KEY_VERSION",
-            version,
-            "INGEST_FX_VERSION",
-            fxVersion);
   }
 
   @Autowired
@@ -121,20 +110,6 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
   }
 
   private String checkpoint(Context context) {
-    if (jdbc != null && context.stage() == AnalysisStage.INTEGRATE) {
-      var rows =
-          jdbc.queryForList(
-              """
-          select s.artifact from analysis.stage_results s join analysis.jobs j using(job_id)
-          where j.job_id=? and j.status='RUNNING' and j.current_stage='INTEGRATE'
-          and j.execution_id=? and s.stage='INTEGRATE' and s.execution_id=? and s.completed
-          """,
-              String.class,
-              context.jobId(),
-              context.executionId(),
-              context.executionId());
-      return rows.isEmpty() ? null : rows.getFirst();
-    }
     if (jdbc == null
         || context.runId() == null
         || !List.of(
@@ -178,6 +153,9 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
     long startedNanos = System.nanoTime();
     Process process = null;
     try {
+      // 운영 · 시험 운영 룰의 적중을 Alert 생성 전에 저장한다. 룰이 실패해도 이 단계는 계속한다(RuleRunStep 이 예외를 던지지 않는다).
+      if (ruleRunStep != null && context.stage() == AnalysisStage.ALERTS && context.runId() != null)
+        ruleRunStep.run(context.runId());
       var command =
           new ArrayList<>(
               List.of(
@@ -197,36 +175,27 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
       var builder = new ProcessBuilder(command);
       builder.environment().put("WORKER_MODE", mode);
       builder.environment().putAll(remoteEnvironment);
-      if (context.stage() == AnalysisStage.INTEGRATE)
-        builder.environment().putAll(ingestEnvironment);
       if (database != null) {
-        boolean integrating = context.stage() == AnalysisStage.INTEGRATE;
-        if (!integrating && (analysisUser.isBlank() || analysisPassword.isBlank()))
+        if (analysisUser.isBlank() || analysisPassword.isBlank())
           throw new AnalysisFailure("WORKER_DB_CONFIGURATION", AnalysisFailure.Kind.PERMANENT);
         builder.environment().put("WORKER_DB_URL", workerDatabaseUrl(database.getJdbcUrl()));
+        builder.environment().put("WORKER_DB_USER", analysisUser);
+        builder.environment().put("WORKER_DB_PASSWORD", analysisPassword);
+        // Child processes inherit the API environment unless these are explicitly removed.
         builder
             .environment()
-            .put("WORKER_DB_USER", integrating ? database.getUsername() : analysisUser);
-        builder
-            .environment()
-            .put("WORKER_DB_PASSWORD", integrating ? database.getPassword() : analysisPassword);
-        if (!integrating) {
-          // Child processes inherit the API environment unless these are explicitly removed.
-          builder
-              .environment()
-              .keySet()
-              .removeIf(
-                  key ->
-                      key.startsWith("INGEST_")
-                          || key.startsWith("SPRING_DATASOURCE_")
-                          || key.equals("DB_PASSWORD")
-                          || key.equals("DB_USERNAME")
-                          || key.equals("DB_URL")
-                          || key.equals("PGPASSWORD")
-                          || key.equals("PGUSER")
-                          || key.startsWith("APP_INGEST_")
-                          || key.equals("SPRING_APPLICATION_JSON"));
-        }
+            .keySet()
+            .removeIf(
+                key ->
+                    key.startsWith("INGEST_")
+                        || key.startsWith("SPRING_DATASOURCE_")
+                        || key.equals("DB_PASSWORD")
+                        || key.equals("DB_USERNAME")
+                        || key.equals("DB_URL")
+                        || key.equals("PGPASSWORD")
+                        || key.equals("PGUSER")
+                        || key.startsWith("APP_INGEST_")
+                        || key.equals("SPRING_APPLICATION_JSON"));
         builder
             .environment()
             .put(
@@ -262,10 +231,6 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
             invalidScores ? "SCORES_MISMATCH" : "MODEL_TASK_FAILED",
             AnalysisFailure.Kind.PERMANENT);
       }
-      if (process.exitValue() == 81 && context.stage() == AnalysisStage.INTEGRATE)
-        throw new AnalysisDeferred();
-      if (process.exitValue() == 82 && context.stage() == AnalysisStage.INTEGRATE)
-        throw new AnalysisFailure("CUTOFF_SUPERSEDED", AnalysisFailure.Kind.PERMANENT);
       if (process.exitValue() == 78)
         throw new AnalysisFailure("PIPELINE_NOT_CONFIGURED", AnalysisFailure.Kind.PERMANENT);
       if (process.exitValue() == 80)
