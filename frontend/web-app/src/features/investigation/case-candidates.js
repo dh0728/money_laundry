@@ -34,6 +34,14 @@ export function caseCandidateCounts(cases) {
   return new Map(cases.map((row, index) => [row.code, countFor(row, index)]));
 }
 
+/** 한 업무의 연관 후보 목록. caseCandidateCounts와 같은 규칙으로 고르므로 건수가 서로 같다. */
+export function caseCandidates(active, cases) {
+  const accounts = new Set((active.related ?? [])
+    .flatMap(record => [record.from?.code, record.to?.code]).filter(code => code != null));
+  return cases.filter(row => row.code !== active.code && (active.kind !== 'Episode' || row.kind === 'Alert')
+    && (row.related ?? []).some(record => accounts.has(record.from?.code) || accounts.has(record.to?.code)));
+}
+
 /** 업무 행에 연관 후보 수(candidateCount)를 적는다. 받아 둔 건수(counts)가 있으면 다시 세지 않는다. */
 export function applyCandidateCounts(cases, counts = caseCandidateCounts(cases)) {
   for (const row of cases) row.candidateCount = counts.get(row.code) ?? 0;

@@ -5,7 +5,9 @@ const board = {
   cases: [
     { caseId: 13, kind: 'EPISODE', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-08T09:00:00Z', closedAt: null, ageDays: 0,
       summary: { riskScore: 0.73, primaryType: 'Fan-out', typeShare: 0.6, amountsByCurrency: { USD: 100 } },
-      linkedAlertIds: [8, 9], members: [{ txId: 7, reviewRole: 'SUBJECT', state: 'PENDING', decision: null }] },
+      linkedAlertIds: [8, 9], members: [{ txId: 7, reviewRole: 'SUBJECT', state: 'PENDING', decision: null }],
+      links: [{ action: 'TRANSFER', alertIds: [8, 9], reason: '같은 자금 흐름', actor: '직원', at: '2023-09-08T09:00:00Z' },
+        { action: 'UNLINK', alertIds: [99], reason: '무관', actor: '직원', at: '2023-09-08T10:00:00Z' }] },
     { caseId: 8, kind: 'ALERT', status: 'CLOSED', outcome: 'TRANSFERRED', assigneeId: 1, createdAt: '2023-09-07T01:00:00Z', closedAt: '2023-09-08T09:00:00Z', ageDays: 1,
       reviewStartedAt: null, readAt: null, episodeId: 13, summary: { riskScore: 0.5, primaryType: 'Fan-out', typeShare: 1, amountsByCurrency: {} }, members: [],
       edits: [{ action: 'MOVE', sourceAlertId: 8, targetAlertId: 6, txIds: [7], reason: '같은 흐름', editor: '직원', at: '2023-09-07T02:00:00Z' }] },
@@ -49,6 +51,12 @@ test('server cases become screen rows with KST display codes and three-step stat
   // Episode에 묶인 Alert는 처리 완료로 보이고 Episode ID를 가진다. Episode는 소속 Alert ID를 가진다.
   expect(transferred).toMatchObject({ status: '처리 완료', open: false, verdict: 'unjudged', episodeCode: 'E-230908-000013' });
   expect(episode.linkedAlertCodes).toEqual(['A-230907-000008', 'A-230905-000009']);
+  // 묶고 푼 기록은 사유와 함께 오래된 것부터 온다. board에 없는 Alert는 코드 없이 건수로만 남는다. Alert에는 기록이 없다.
+  expect(episode.linkHistory).toEqual([
+    { action: 'link', alertCodes: ['A-230907-000008', 'A-230905-000009'], alertCount: 2, reason: '같은 자금 흐름', actor: '직원', at: '2023-09-08T09:00:00Z' },
+    { action: 'unlink', alertCodes: [], alertCount: 1, reason: '무관', actor: '직원', at: '2023-09-08T10:00:00Z' },
+  ]);
+  expect(open.linkHistory).toBeUndefined();
   expect(transferred.membershipHistory).toEqual([{ action: 'move', sourceCode: 'A-230907-000008', targetCode: 'A-230905-000006',
     transactionCodes: ['T-230905-00000007'], reason: '같은 흐름', reviewer: '직원', at: '2023-09-07T02:00:00Z' }]);
   expect(liveNextEpisodeCode()).toBe('E-230908-000021');

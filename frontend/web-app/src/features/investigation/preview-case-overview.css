@@ -15,6 +15,26 @@
   font: inherit;
   font-weight: var(--aml-type-body-strong-weight);
 }
+/* Alert 개요의 세 띠. 좁으면 한 줄에 한 칸씩 쌓고, 넓으면 12칸으로 나눈다(아래 container 규칙). */
+.overview-band { display: grid; gap: var(--workspace-gap); min-inline-size: 0; align-items: stretch; grid-template-columns: minmax(0, 1fr) }
+.overview-band > * { min-inline-size: 0; overflow-wrap: anywhere }
+.overview-band p { margin-block: var(--aml-space-4) 0 }
+.overview-band h3 {
+  margin: var(--workspace-gap) 0 0;
+  font: inherit;
+  font-weight: var(--aml-type-body-strong-weight);
+}
+.overview-band [data-overview-panel="flow"] > .semantic-tag { margin-block-start: var(--workspace-gap) }
+/* 모델 점수는 세 칸 중 한 칸이라 차트를 낮게 그린다. 노트북 화면에서도 첫 화면에 둘째 띠까지 들어온다. */
+.overview-band[data-overview-band="reasons"] { --overview-score-compact-height: calc(3 * var(--aml-space-48)) }
+.overview-band .overview-flow-charts {
+  margin-block: var(--workspace-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--overview-amount-chart-min-width), 100%), 1fr));
+}
+.overview-band .overview-flow-charts .overview-horizontal-chart {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+.preview-case-overview > [data-overview-panel="transactions"] { min-inline-size: 0 }
 .overview-ai-summary { --overview-chart-note: var(--ai-summary-note) }
 .overview-ai-summary .preview-case-overview > .overview-current {
   min-block-size: 0;
@@ -40,6 +60,13 @@
   .overview-tiles > [data-overview-span="12"] { grid-column: 1 / -1 }
 }
 @container case-overview (min-width: 56rem) {
+  .overview-band { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-band > * { grid-column: span 4 }
+  .overview-band > :is(.overview-ai-summary, [data-overview-panel="flow"], [data-overview-panel="members"]) { grid-column: span 8 }
+  /* Episode 개요처럼 자금 흐름이 띠에 혼자 있으면 전체 폭을 쓴다. */
+  .overview-band > [data-overview-panel="flow"]:only-child { grid-column: 1 / -1 }
+  /* 룰 적중과 과거 판단은 옆 모델 점수 칸 높이에 맞추고, 넘치는 내용은 칸 안에서 스크롤한다. */
+  .overview-band[data-overview-band="reasons"] > :not([data-overview-panel="detection"]) { contain: size; overflow-y: auto }
   .overview-top { grid-template-columns: repeat(12, minmax(0, 1fr)) }
   .overview-top > :nth-child(-n+2) { grid-column: 1 / span 8 }
   .overview-top > :nth-child(n+3) { grid-column: 9 / span 4 }
@@ -247,7 +274,9 @@
   padding: 0;
   list-style: none;
 }
-.overview-past-verdicts:focus-visible {
+/* 소속 Alert가 많으면 칸 안에서 스크롤한다. */
+.overview-member-list { max-block-size: var(--workspace-panel-max-height); overflow-y: auto }
+:is(.overview-past-verdicts, .overview-member-list):focus-visible {
   outline: var(--aml-stroke-focus) solid var(--focus-ring);
   outline-offset: var(--aml-space-2);
 }
