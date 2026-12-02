@@ -88,7 +88,7 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined} {...recordRowProps}>
             <RecordIdCell code={code} />
             <TableCell><PatternTag emphasis="solid">{pattern}</PatternTag></TableCell>
-            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} /><ModelScoreTag score={score} /></Box></TableCell>
+            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} closure={row.closure} /><ModelScoreTag score={score} /></Box></TableCell>
             <TableCell><CaseActorTag>{caseAssigneeLabel(row)}</CaseActorTag></TableCell>
             <TableCell><ReviewStatusTag status={status} /></TableCell>
             <TableCell>{open ? `${elapsed}일` : '—'}</TableCell>

@@ -1,0 +1,57 @@
+/* Glisse 글라스 전용 스타일. 기존 토큰 값은 바꾸지 않고, Glisse 어댑터가 붙은 면(data-glisse-surface) 안에서만
+   면의 불투명도를 낮춘다. 면 색(지표 카드의 파랑·빨강·초록 등)은 그대로 두고 Glisse 유리가 비쳐 보이게 한다. */
+[data-glisse-underlay] {
+  --glisse-behind-layer: -1;
+  position: absolute;
+  inset: 0;
+  z-index: var(--glisse-behind-layer);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+[data-glisse-underlay] > .lg-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+:root[data-glass-engine="glisse"] [data-glisse-surface] {
+  isolation: isolate;
+  --panel-glass-opacity: 62%;
+  --glass-material-frost: color-mix(in srgb, var(--information-panel-surface) 24%, transparent);
+  --glass-control-face: color-mix(in srgb, var(--glass-control-solid) 22%, transparent);
+  --glass-shell-face: color-mix(in srgb, var(--floating-panel-face) 22%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* 판정·검토 상태 색을 면 색으로 쓰는 카드는 색이 읽히도록 더 진하게 둔다. */
+:root[data-glass-engine="glisse"] :is([data-glow-surface], .magic-bento__card)[data-glisse-surface] {
+  --panel-glass-opacity: 94%;
+}
+
+/* 유리는 뒤에 비칠 것이 있어야 보인다. 단색 바탕에서는 굴절이 약해, 어두운 화면에서만 은은한 색 번짐을 깐다.
+   밝은 화면 바탕은 --canvas-surface(흰색)만 두고, 색 얼룩·그라디언트는 올리지 않는다. */
+:root.dark[data-glass-engine="glisse"] body::before,
+:root[data-theme="dark"][data-glass-engine="glisse"] body::before {
+  --glisse-behind-layer: -1;
+  --glisse-sky-spot: 60% 50% at 10% 12%;
+  --glisse-violet-spot: 55% 45% at 92% 8%;
+  --glisse-pink-spot: 60% 50% at 80% 95%;
+  --glisse-lime-spot: 50% 45% at 8% 92%;
+  --glisse-sky-mix: 60%;
+  --glisse-violet-mix: 55%;
+  --glisse-pink-mix: 50%;
+  --glisse-lime-mix: 40%;
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: var(--glisse-behind-layer);
+  pointer-events: none;
+  background:
+    radial-gradient(var(--glisse-sky-spot), color-mix(in srgb, light-dark(var(--aml-sky-040), var(--aml-sky-070)) var(--glisse-sky-mix), transparent), transparent),
+    radial-gradient(var(--glisse-violet-spot), color-mix(in srgb, light-dark(var(--aml-violet-040), var(--aml-violet-070)) var(--glisse-violet-mix), transparent), transparent),
+    radial-gradient(var(--glisse-pink-spot), color-mix(in srgb, light-dark(var(--aml-pink-040), var(--aml-pink-070)) var(--glisse-pink-mix), transparent), transparent),
+    radial-gradient(var(--glisse-lime-spot), color-mix(in srgb, light-dark(var(--aml-lime-050), var(--aml-lime-070)) var(--glisse-lime-mix), transparent), transparent);
+}

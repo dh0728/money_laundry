@@ -41,6 +41,7 @@ import { BoxHTML, BrandSymbol, Button, DecorativeCanvasHTML, Divider, GlassDialo
   Icon, IconButton, InputHTML, ProfileAvatarHTML, ScrollArea, Sidebar, TextHTML, Tooltip, bindTooltip, hideTooltip } from '../components/components.js';
 import { Text } from '../components/layout-primitives.jsx';
 import { setupGlassMaterial } from '../components/glass-material.js';
+import { setupGlisseMaterial } from '../components/glisse-material.jsx';
 import { mountLoginScene } from '../features/auth/preview-login-scene.js';
 import { uiSizeOptions } from '../config/appearance-options.js';
 import { enableBackdropDismissal, setupOverlayDismissal } from '../lib/overlay-dismissal.js';
@@ -599,6 +600,8 @@ const themeOptions = [
 ];
 const themeSetting = createRoot(byId('theme-setting'));
 const uiSizeSetting = createRoot(byId('ui-size-setting'));
+// 글라스 면은 Glisse가 기본이다. 주소에 ?glass=legacy 를 붙이면 예전 SVG 굴절 재질로 비교해 볼 수 있다.
+const useLegacyGlass = new URLSearchParams(location.search).get('glass') === 'legacy';
 let activeGlassMode;
 let disposeGlassMaterial;
 
@@ -642,7 +645,7 @@ function syncAppearance() {
   if (activeGlassMode !== glassmorphism) {
     activeGlassMode = glassmorphism;
     disposeGlassMaterial?.();
-    disposeGlassMaterial = glassmorphism ? setupGlassMaterial() : undefined;
+    disposeGlassMaterial = glassmorphism ? (useLegacyGlass ? setupGlassMaterial() : setupGlisseMaterial()) : undefined;
   }
   for (const [button, key] of appearanceSwitches) {
     button.setAttribute('aria-checked', String(settings[key]));

@@ -42,8 +42,9 @@ test('server cases become screen rows with KST display codes and three-step stat
   expect(transactions).toHaveLength(1);
   // 열람 여부는 서버 값이다.
   expect(read).toMatchObject({ status: '처리 전', unread: false });
-  // Episode에 묶인 Alert는 처리 완료로 보이고 Episode ID를 가진다. Episode는 소속 Alert ID를 가진다.
-  expect(transferred).toMatchObject({ status: '처리 완료', open: false, verdict: 'unjudged', episodeCode: 'E-230908-000013' });
+  // Episode에 묶인 Alert는 소속 Episode를 따른다. Episode가 열려 있는 동안은 처리 중·판정 전이고, Episode ID를 가진다.
+  expect(transferred).toMatchObject({ status: '처리 중', open: false, verdict: 'unjudged', episodeCode: 'E-230908-000013' });
+  expect(transferred.closure).toBeUndefined();
   expect(episode.linkedAlertCodes).toEqual(['A-230907-000008', 'A-230905-000009']);
   expect(transferred.membershipHistory).toEqual([{ action: 'move', sourceCode: 'A-230907-000008', targetCode: 'A-230905-000006',
     transactionCodes: ['T-230905-00000007'], reason: '같은 흐름', reviewer: '직원', at: '2023-09-07T02:00:00Z' }]);

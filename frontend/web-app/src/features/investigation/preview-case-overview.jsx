@@ -51,7 +51,7 @@ function EvidencePeriod({ records }) {
 function CaseIdentity({ row, evidence }) {
   const { records, lead } = evidence;
   return <Box className="semantic-tag-group">
-    <VerdictTag verdict={row.verdict} />
+    <VerdictTag verdict={row.verdict} closure={row.closure} />
     {row.open && <CaseAgeTag days={row.elapsed} />}
     <ReviewStatusTag status={row.status} />
     <PatternTag>{row.pattern}</PatternTag>
@@ -315,7 +315,7 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
   </>;
   const panels = {
     judgment: { title: '판단 요약', content: <>
-      <Text className="semantic-tag-group">사람 판정 <VerdictTag verdict={row.verdict} /></Text>
+      <Text className="semantic-tag-group">사람 판정 <VerdictTag verdict={row.verdict} closure={row.closure} /></Text>
       {row.reviewDueOn && <Text>처리 기한 <Text as="time" dateTime={row.reviewDueOn}>{row.reviewDueOn}</Text></Text>}
       <Text>{focus ? <TextParts items={[<Text as="code">{focus.code}</Text>, `근거 거래 ${focus.transactions.size}건`,
         `유입 ${inflows.length}건`, `유출 ${outflows.length}건`]} />

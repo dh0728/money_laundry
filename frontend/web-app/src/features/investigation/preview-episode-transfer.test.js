@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bundleConnection, bundleLinkIndex, bundleLinkMetrics, compareBundleLinks, transferBlockReason } from './preview-episode-transfer';
+import { applyPreviewEpisodeTransfers, bundleConnection, bundleLinkIndex, bundleLinkMetrics, compareBundleLinks, transferBlockReason } from './preview-episode-transfer';
 
 const tx = (code, from, to, amount = 10) => ({ code, from: { code: from }, to: { code: to }, amount, currency: 'USD' });
 const alert = (code, related, extra = {}) => ({
@@ -45,4 +45,20 @@ it('묶기 연결 요약은 2건 이상이 함께 쓰는 계좌·거래와 어�
   ];
   expect(bundleConnection(rows)).toEqual({ accounts: ['a', 'b', 'c'], transactions: ['T-1'], isolated: ['A-4'] });
   expect(bundleConnection([rows[3]]).isolated).toEqual([]);
+});
+
+it('Episode에 묶인 Alert는 Episode가 열려 있으면 처리 중·판정 전, 종결되면 그 판정을 따른다', () => {
+  const episode = extra => ({
+    code: 'E-1', kind: 'Episode', open: true, status: '처리 중', verdict: 'unjudged', related: [],
+    linkedAlertCodes: ['A-1'], linkedAlertCodesComplete: true, ...extra,
+  });
+  const alerts = [alert('A-1', [], { status: '처리 전' }), alert('A-2', [], { status: '처리 전' })];
+  const rows = cases => new Map(applyPreviewEpisodeTransfers(cases, () => ({})).map(row => [row.code, row]));
+
+  const open = rows([episode(), ...alerts]);
+  expect(open.get('A-1')).toMatchObject({ status: '처리 중', verdict: 'unjudged', open: false, episodeCode: 'E-1' });
+  expect(open.get('A-2')).toMatchObject({ status: '처리 전', open: true });
+
+  const closed = rows([episode({ open: false, status: '처리 완료', verdict: 'abnormal' }), ...alerts]);
+  expect(closed.get('A-1')).toMatchObject({ status: '처리 완료', verdict: 'abnormal', episodeCode: 'E-1' });
 });
