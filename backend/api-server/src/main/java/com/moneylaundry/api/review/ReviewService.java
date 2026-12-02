@@ -75,28 +75,92 @@ public class ReviewService {
 
   /** 화면이 한 번에 읽는 사건 전체: 사건, 현재 거래, 판정, 거래 편집 이력, Episode 연결. */
   public Map<String, Object> board() {
+    // 표식은 사건을 읽기 전에 잡는다. 읽는 사이에 바뀐 것은 board에 들어가도 표식에는 없어서,
+    // 화면이 다음 확인 때 한 번 더 받을 뿐 바뀐 것을 놓치지 않는다.
+    Object version = boardVersion().get("version");
+    var out = new LinkedHashMap<>(collect(null));
+    out.put("version", version);
+    // 화면이 새 Episode의 ID를 만들기 전에 보여 주므로 번호를 미리 하나 잡아 준다.
+    out.put("nextEpisodeId", jdbc.queryForObject("select nextval('review.case_id')", Long.class));
+    return out;
+  }
+
+  /** 한 번에 다시 받을 수 있는 사건 수. 화면은 동작 하나로 바뀐 Alert·Episode만 보낸다. */
+  static final int BOARD_CASES_LIMIT = 200;
+
+  /**
+   * 화면이 자기 동작 뒤 바뀐 사건만 다시 받을 때 쓴다. board와 같은 모양으로 요청한 사건과 그 거래만 담는다. 공개되지 않았거나 다른 Alert에 합쳐져 board에
+   * 없는 번호는 missingIds로 돌려주어 화면에서 빼게 한다.
+   */
+  public Map<String, Object> boardCases(List<Long> ids) {
+    if (ids == null
+        || ids.isEmpty()
+        || ids.size() > BOARD_CASES_LIMIT
+        || ids.stream().anyMatch(Objects::isNull)) throw AnalysisService.invalid();
+    var wanted = new TreeSet<>(ids);
+    var out = new LinkedHashMap<>(collect(wanted.toArray(Long[]::new)));
+    var found = new HashSet<Long>();
+    for (var item : rows(out.get("cases"))) found.add(number(item.get("caseId")));
+    out.put("missingIds", wanted.stream().filter(id -> !found.contains(id)).toList());
+    return out;
+  }
+
+  /**
+   * board에 보이는 값이 바뀌었는지 가리는 표식. 화면은 이것만 자주 묻고 바뀌었을 때만 board를 받는다. 사건의 상태·결과·담당·열람·착수·완료·기한·구성
+   * 버전·병합, Episode 연결, 현재 판정, 거래 빼기·옮기기 기록, 최신 분석 실행(거래 점수)을 묶는다. 열람 표시나 담당 변경처럼 revision을 올리지 않는
+   * 변경도 있어 revision 하나로는 가리지 못한다.
+   */
+  public Map<String, Object> boardVersion() {
+    time.workbenchOnly();
+    String version =
+        jdbc.queryForObject(
+            """
+            select md5(concat_ws('|',
+              (select string_agg(concat_ws(',',alert_id,status,outcome,assignee_id,revision,published_version,
+                 merged_into_alert_id,read_at,review_started_at,closed_at,due_on,summary_revision),';' order by alert_id)
+               from review.alerts),
+              (select string_agg(concat_ws(',',episode_id,status,outcome,assignee_id,revision,closed_at,due_on,
+                 summary_revision),';' order by episode_id) from review.episodes),
+              (select string_agg(alert_id||':'||episode_id,';' order by alert_id) from review.episode_alerts),
+              (select string_agg(judgment_id::text,';' order by judgment_id) from review.judgments where superseded_at is null),
+              (select max(event_id) from review.events where action in ('EXCLUDE','MOVE')),
+              (select string_agg(job_id||':'||current_run_id,';' order by job_id) from analysis.jobs where status='COMPLETED')))
+            """,
+            String.class);
+    return Map.of("version", version);
+  }
+
+  /** board의 사건·거래. ids가 null이면 전체, 아니면 그 사건만 담는다. */
+  private Map<String, Object> collect(Long[] ids) {
     time.workbenchOnly();
     Instant now = time.now();
+    boolean some = ids != null;
     var members = new HashMap<Long, List<Map<String, Object>>>();
     var txIds = new TreeSet<Long>();
     for (var m :
         jdbc.queryForList(
             """
             select case_id as "caseId",tx_id as "txId",review_role as "reviewRole",state,decision
-            from review.current_members where state in ('PENDING','DECIDED') order by case_id,tx_id
-            """)) {
+            from review.current_members where state in ('PENDING','DECIDED')
+            """
+                + (some ? " and case_id=any(?)" : "")
+                + " order by case_id,tx_id",
+            args(ids))) {
       members.computeIfAbsent(number(m.remove("caseId")), key -> new ArrayList<>()).add(m);
       txIds.add(number(m.get("txId")));
     }
     var linked = new HashMap<Long, List<Long>>();
     for (var row :
         jdbc.queryForList(
-            "select episode_id,alert_id from review.episode_alerts order by alert_id"))
+            "select episode_id,alert_id from review.episode_alerts"
+                + (some ? " where episode_id=any(?)" : "")
+                + " order by alert_id",
+            args(ids)))
       linked
           .computeIfAbsent(number(row.get("episode_id")), key -> new ArrayList<>())
           .add(number(row.get("alert_id")));
-    var judged = judgments();
-    var edits = edits();
+    var judged = judgments(ids);
+    var edits = edits(ids);
     // 빠진 거래도 편집 이력에 코드로 보여야 하므로 거래 정보에 포함한다.
     for (var list : edits.values())
       for (var edit : list) for (Object tx : (List<?>) edit.get("txIds")) txIds.add(number(tx));
@@ -107,7 +171,10 @@ public class ReviewService {
                 + ReviewCaseSql.LIST_COLUMNS
                 + ",c.read_at,(c.summary->>'typeShare')::double precision as type_share,u.name as assignee_name,u.username as assignee_username,c.due_on,(select ea.episode_id from review.episode_alerts ea where ea.alert_id=c.alert_id) as linked_episode_id from "
                 + ReviewCaseSql.PUBLISHED
-                + " c join core.users u on u.user_id=c.assignee_id order by c.created_at desc,case_id desc")) {
+                + " c join core.users u on u.user_id=c.assignee_id"
+                + (some ? " where c.case_id=any(?)" : "")
+                + " order by c.created_at desc,case_id desc",
+            args(ids))) {
       long id = number(row.get("case_id"));
       boolean alert = "ALERT".equals(row.get("kind"));
       var item = new LinkedHashMap<String, Object>();
@@ -146,17 +213,16 @@ public class ReviewService {
             ? List.<Map<String, Object>>of()
             : jdbc.queryForList(BOARD_TRANSACTIONS, (Object) txIds.toArray(Long[]::new));
     for (var t : transactions) t.put("occurredAt", instant(t.get("occurredAt")));
-    // 화면이 새 Episode의 ID를 만들기 전에 보여 주므로 번호를 미리 하나 잡아 준다.
-    long nextEpisodeId = jdbc.queryForObject("select nextval('review.case_id')", Long.class);
-    return Map.of(
-        "businessAt",
-        now.toString(),
-        "cases",
-        cases,
-        "transactions",
-        transactions,
-        "nextEpisodeId",
-        nextEpisodeId);
+    var out = new LinkedHashMap<String, Object>();
+    out.put("businessAt", now.toString());
+    out.put("cases", cases);
+    out.put("transactions", transactions);
+    return out;
+  }
+
+  /** ids가 있으면 SQL의 =any(?) 자리에 넣을 인자. 전체를 읽을 때는 인자가 없다. */
+  private static Object[] args(Long[] ids) {
+    return ids == null ? new Object[0] : new Object[] {ids};
   }
 
   private static final String BOARD_TRANSACTIONS =
@@ -184,11 +250,13 @@ public class ReviewService {
   }
 
   /** 사건별 판정 기록. 판정 ID는 J-{업무일 yyMMdd}-{판정 번호 6자리}. */
-  private Map<Long, Map<String, Object>> judgments() {
+  private Map<Long, Map<String, Object>> judgments(Long[] ids) {
     var out = new HashMap<Long, Map<String, Object>>();
     for (var row :
         jdbc.queryForList(
-            "select j.*,u.name as reviewer from review.judgments j join core.users u on u.user_id=j.reviewer_id where j.superseded_at is null"))
+            "select j.*,u.name as reviewer from review.judgments j join core.users u on u.user_id=j.reviewer_id where j.superseded_at is null"
+                + (ids == null ? "" : " and coalesce(j.alert_id,j.episode_id)=any(?)"),
+            args(ids)))
       out.put(
           number(row.get("alert_id") == null ? row.get("episode_id") : row.get("alert_id")),
           judgment(row));
@@ -216,11 +284,16 @@ public class ReviewService {
   }
 
   /** Alert별 거래 편집 이력. 거래를 내보낸 Alert와 받은 Alert 양쪽에 같은 기록이 보인다. */
-  private Map<Long, List<Map<String, Object>>> edits() {
+  private Map<Long, List<Map<String, Object>>> edits(Long[] ids) {
     var out = new HashMap<Long, List<Map<String, Object>>>();
     for (var row :
         jdbc.queryForList(
-            "select e.alert_id,e.action,e.comment,e.business_at,e.snapshot::text as snapshot,u.name as editor from review.events e join core.users u on u.user_id=e.actor_id where e.action in ('EXCLUDE','MOVE') order by e.event_id")) {
+            "select e.alert_id,e.action,e.comment,e.business_at,e.snapshot::text as snapshot,u.name as editor from review.events e join core.users u on u.user_id=e.actor_id where e.action in ('EXCLUDE','MOVE')"
+                + (ids == null
+                    ? ""
+                    : " and (e.alert_id=any(?) or (e.snapshot->>'targetAlertId')::bigint=any(?))")
+                + " order by e.event_id",
+            ids == null ? new Object[0] : new Object[] {ids, ids})) {
       var detail = object(row.get("snapshot"));
       var edit = new LinkedHashMap<String, Object>();
       edit.put("action", row.get("action"));

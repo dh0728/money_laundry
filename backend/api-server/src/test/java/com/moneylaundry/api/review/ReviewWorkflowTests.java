@@ -147,18 +147,53 @@ class ReviewWorkflowTests {
             .content(encode(body)));
   }
 
+  Map<String, Object> read(String path) throws Exception {
+    return object(
+        mvc.perform(get(path).session(session))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** board의 한 건. 같은 건을 바뀐 건만 받기로 받아도 board와 똑같은지 매번 함께 확인한다. */
   Map<String, Object> boardCase(long id) throws Exception {
-    var board =
-        object(
-            mvc.perform(get("/api/v1/review/board").session(session))
-                .andExpect(status().isOk())
-                .andReturn()
-                .getResponse()
-                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
-    return rows(board.get("cases")).stream()
-        .filter(c -> number(c.get("caseId")) == id)
-        .findFirst()
-        .orElseThrow();
+    var board = read("/api/v1/review/board");
+    var item =
+        rows(board.get("cases")).stream()
+            .filter(c -> number(c.get("caseId")) == id)
+            .findFirst()
+            .orElseThrow();
+    var part = read("/api/v1/review/board/cases?ids=" + id);
+    assertThat(part.get("businessAt")).isNotNull();
+    assertThat(rows(part.get("cases"))).containsExactly(item);
+    assertThat(part.get("missingIds")).isEqualTo(List.of());
+    var needed = new TreeSet<Long>(txIds(item));
+    for (var edit : rows(item.get("edits")))
+      for (Object tx : (List<?>) edit.get("txIds")) needed.add(number(tx));
+    assertThat(rows(part.get("transactions")))
+        .isEqualTo(
+            rows(board.get("transactions")).stream()
+                .filter(t -> needed.contains(number(t.get("txId"))))
+                .toList());
+    return item;
+  }
+
+  String version() throws Exception {
+    return read("/api/v1/review/board/version").get("version").toString();
+  }
+
+  /** 동작을 하고 board 표식이 바뀌었는지 본다. 아무것도 안 했을 때는 그대로여야 한다. */
+  String changed(String before, ThrowingAction action) throws Exception {
+    assertThat(version()).isEqualTo(before);
+    action.run();
+    String after = version();
+    assertThat(after).isNotEqualTo(before);
+    return after;
+  }
+
+  interface ThrowingAction {
+    void run() throws Exception;
   }
 
   List<Long> txIds(Map<String, Object> item) {
@@ -595,5 +630,123 @@ class ReviewWorkflowTests {
     login("l1b"); // 새 담당자에게도 요청이 보인다.
     assertThat(latestRequest().get("assignee")).isEqualTo("l1b");
     send("/cases/" + a + "/start", Map.of()).andExpect(status().isOk());
+  }
+
+  @Test
+  void board_cases_returns_requested_cases_and_missing_ids() throws Exception {
+    long a = alert(l1, 1), b = alert(l1, 11);
+    login("l1a");
+    var part = read("/api/v1/review/board/cases?ids=" + b + "," + a + ",999999," + a);
+    assertThat(rows(part.get("cases"))).extracting(c -> number(c.get("caseId"))).contains(a, b);
+    assertThat(rows(part.get("cases"))).hasSize(2);
+    assertThat(part.get("missingIds")).isEqualTo(List.of(999999));
+    assertThat(part).doesNotContainKey("nextEpisodeId"); // 새 Episode 번호를 잡지 않는다.
+    // 합쳐진 Alert는 board에 없으므로 missingIds로 알려 화면에서 빼게 한다.
+    jdbc.update("update review.alerts set merged_into_alert_id=? where alert_id=?", b, a);
+    assertThat(read("/api/v1/review/board/cases?ids=" + a).get("missingIds"))
+        .isEqualTo(List.of((int) a));
+    mvc.perform(get("/api/v1/review/board/cases?ids=").session(session))
+        .andExpect(status().isBadRequest());
+    var limit =
+        String.join(
+            ",", java.util.stream.LongStream.rangeClosed(1, 200).mapToObj(Long::toString).toList());
+    mvc.perform(get("/api/v1/review/board/cases?ids=" + limit).session(session))
+        .andExpect(status().isOk());
+    mvc.perform(get("/api/v1/review/board/cases?ids=" + limit + ",201").session(session))
+        .andExpect(status().isBadRequest());
+    mvc.perform(get("/api/v1/review/board/cases?ids=x").session(session))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void board_version_changes_with_every_visible_change_and_only_then() throws Exception {
+    long a = alert(l1, 1), b = alert(l1, 11), c = alert(l1, 21);
+    login("l1a");
+    String v = version();
+    assertThat(version()).isEqualTo(v); // 아무것도 안 하면 그대로다.
+    // board도 같은 표식을 담아, 화면이 받은 board와 서버의 지금 표식을 비교할 수 있다.
+    assertThat(read("/api/v1/review/board").get("version")).isEqualTo(v);
+    v = changed(v, () -> send("/cases/" + a + "/read", Map.of()).andExpect(status().isOk()));
+    v = changed(v, () -> send("/cases/" + a + "/start", Map.of()).andExpect(status().isOk()));
+    v =
+        changed(
+            v,
+            () ->
+                send(
+                        "/cases/" + a + "/transaction-edits",
+                        Map.of("txIds", List.of(1), "reason", "제외"))
+                    .andExpect(status().isOk()));
+    v =
+        changed(
+            v,
+            () ->
+                send(
+                        "/cases/" + a + "/transaction-edits",
+                        Map.of("txIds", List.of(2), "targetAlertId", b, "reason", "이동"))
+                    .andExpect(status().isOk()));
+    v =
+        changed(
+            v,
+            () ->
+                send("/cases/" + a + "/judgment", judgment("SUSPICIOUS"))
+                    .andExpect(status().isOk()));
+    long[] episode = new long[1];
+    v =
+        changed(
+            v,
+            () ->
+                episode[0] =
+                    number(
+                        object(
+                                send("/episodes", Map.of("alertIds", List.of(b, c), "reason", "묶기"))
+                                    .andExpect(status().isOk())
+                                    .andReturn()
+                                    .getResponse()
+                                    .getContentAsString())
+                            .get("episodeId")));
+    v =
+        changed(
+            v,
+            () ->
+                send(
+                        "/episodes/" + episode[0] + "/unlink",
+                        Map.of("alertIds", List.of(c), "reason", "해제"))
+                    .andExpect(status().isOk()));
+    login("admin");
+    v =
+        changed(
+            v,
+            () ->
+                request(Map.of("type", "assign", "caseId", c, "recipient", "l1b", "reason", "재배정"))
+                    .andExpect(status().isOk()));
+    v =
+        changed(
+            v,
+            () ->
+                request(
+                        Map.of(
+                            "type",
+                            "deadline",
+                            "caseId",
+                            c,
+                            "recipient",
+                            "l1b",
+                            "reason",
+                            "기한",
+                            "deadline",
+                            "2023-09-10"))
+                    .andExpect(status().isOk()));
+    // 새 분석 실행이 공개되면 거래 점수가 바뀔 수 있으므로 표식도 바뀐다.
+    changed(
+        v,
+        () -> {
+          UUID next = UUID.randomUUID();
+          long job = jdbc.queryForObject("select job_id from analysis.jobs", Long.class);
+          jdbc.update(
+              "insert into analysis.runs(run_id,job_id,input_revision,status) values(?,?,2,'COMPLETED')",
+              next,
+              job);
+          jdbc.update("update analysis.jobs set current_run_id=? where job_id=?", next, job);
+        });
   }
 }
