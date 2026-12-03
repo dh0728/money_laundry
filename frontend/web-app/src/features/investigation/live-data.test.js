@@ -12,10 +12,10 @@ const board = {
       reviewStartedAt: null, readAt: null, episodeId: 13, summary: { riskScore: 0.5, primaryType: 'Fan-out', typeShare: 1, amountsByCurrency: {} }, members: [],
       edits: [{ action: 'MOVE', sourceAlertId: 8, targetAlertId: 6, txIds: [7], reason: '같은 흐름', editor: '직원', at: '2023-09-07T02:00:00Z' }] },
     { caseId: 5, kind: 'ALERT', status: 'CLOSED', outcome: 'SUSPICIOUS', assigneeId: 2, createdAt: '2023-09-05T16:30:00Z', closedAt: '2023-09-08T09:00:00Z', ageDays: 2,
-      reviewStartedAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.9, primaryType: 'Cycle', typeShare: null, amountsByCurrency: { USD: '100.00' } },
+      reviewStartedAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.9, primaryType: 'Cycle', typeShare: null, amountsByCurrency: { USD: '100.00' }, seedSources: { both: 1, model: 2, rule: 0 } },
       members: [{ txId: 7, reviewRole: 'SUBJECT', state: 'DECIDED', decision: 'SUSPICIOUS' }] },
     { caseId: 6, kind: 'ALERT', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-05T01:00:00Z', closedAt: null, ageDays: 3,
-      reviewStartedAt: null, readAt: null, summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {} }, members: [] },
+      reviewStartedAt: null, readAt: null, summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {}, seedSources: { both: 0, model: 0, rule: 2 } }, members: [] },
     { caseId: 9, kind: 'ALERT', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-05T02:00:00Z', closedAt: null, ageDays: 3,
       reviewStartedAt: null, readAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {} }, members: [] },
   ],
@@ -48,6 +48,11 @@ test('server cases become screen rows with KST display codes and three-step stat
   expect(transactions).toHaveLength(1);
   // 열람 여부는 서버 값이다.
   expect(read).toMatchObject({ status: '처리 전', unread: false });
+  // 씨앗 출처: 모델과 룰이 겹친 씨앗이 있으면 both, 룰만 고른 씨앗뿐이면 rule, 요약에 값이 없으면(예전 요약) model 이다.
+  expect(closed).toMatchObject({ seedOrigin: 'both', seedSources: { both: 1, model: 2, rule: 0 } });
+  expect(open.seedOrigin).toBe('rule');
+  expect(read.seedOrigin).toBe('model');
+  expect(read.seedSources).toBeUndefined();
   // Episode에 묶인 Alert는 처리 완료로 보이고 Episode ID를 가진다. Episode는 소속 Alert ID를 가진다.
   expect(transferred).toMatchObject({ status: '처리 완료', open: false, verdict: 'unjudged', episodeCode: 'E-230908-000013' });
   expect(episode.linkedAlertCodes).toEqual(['A-230907-000008', 'A-230905-000009']);

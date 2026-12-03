@@ -39,6 +39,8 @@ export type ReviewCase = {
   ageDays: number
   summary: {
     txCount: number; subjectCount: number; seedCount: number; riskScore: number; primaryType: string; typeShare?: number | null
+    /** 씨앗을 누가 골랐는가: 모델과 룰이 같이(both), 모델만(model), 룰만(rule). 셋의 합이 seedCount 다. 룰 씨앗이 생기기 전에 만든 요약에는 없다 */
+    seedSources?: { both: number; model: number; rule: number }
     totalAmountUsd?: number | string | null
     amountsByCurrency: Record<string, number>; firstTxAt: string | null; lastTxAt: string | null
     paymentFormats?: Record<string, number>; typeDistribution?: Record<string, number>

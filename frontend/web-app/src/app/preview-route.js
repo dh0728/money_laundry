@@ -11,6 +11,7 @@ const available = new Map([
   ['dashboard/mine', '/dashboard/mine'], ['dashboard/all', '/dashboard/all'],
   ['rule-engine/draft-list', '/rules'], ['rule-engine/draft-create', '/rules/new'],
   ['rule-engine/draft-backtest', '/rules/backtest'], ['rule-engine/draft-list/reason', '/rules/reason'],
+  ['rule-engine/alert-settings', '/rules/alert-settings'],
   [ledger.screen, ledger.path],
 ]);
 const inverse = new Map(Array.from(available, ([screen, url]) => [url, screen]));

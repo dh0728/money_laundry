@@ -5,7 +5,7 @@ import { Panel } from '../../components/panel';
 import { ActionButton } from '../../components/primary-button';
 import { RecordCard } from '../../components/record-card';
 import MagicBento from '../../components/react-bits/MagicBento';
-import { CaseActorTag, CaseAgeTag, CountTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStates, StatusTag, VerdictTag } from '../../components/semantic-tags';
+import { CaseActorTag, CaseAgeTag, CountTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStates, SeedSourceTag, StatusTag, VerdictTag } from '../../components/semantic-tags';
 import { readWorkspaceGap } from '../dashboard/workspace-metrics';
 import './preview-case-card.css';
 import { Box, Heading, Text } from '../../components/layout-primitives';
@@ -130,6 +130,7 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
         {open && <CaseAgeTag days={elapsed} />}
         {showReviewStatus && <ReviewStatusTag status={status} />}
         <ModelScoreTag score={score} />
+        <SeedSourceTag origin={row.seedOrigin} />
         {showAssignee && <CaseActorTag>{caseAssigneeLabel(row)}</CaseActorTag>}
         {status === '처리 완료' && <CaseCompletionTag completedAt={row.completedAt} />}
       </Box>

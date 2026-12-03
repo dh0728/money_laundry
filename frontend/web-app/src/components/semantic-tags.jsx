@@ -2,6 +2,7 @@ import { Hourglass, TriangleAlert, UserRound, UserRoundCheck, X } from 'lucide-r
 import React from 'react';
 import { modelRiskBand } from '../features/settings/model-risk-settings';
 import { cautionAgeDays, isOverdueCaseAge } from '../features/investigation/case-age';
+import { seedOriginLabels } from '../features/investigation/seed-origin';
 import { ActionButton } from './primary-button';
 import { Text } from './layout-primitives';
 import { reviewStates } from '../lib/review-status';
@@ -98,6 +99,23 @@ export function ModelScoreTag({ score, band = modelRiskBand(score) }) {
   return <span className="semantic-tag" data-tag="model-score" data-tone={statusTones[band]} data-emphasis="tint">
     <TriangleAlert className="semantic-tag-icon" aria-hidden="true" /><span>모델</span><span>{score}점</span>
   </span>;
+}
+
+const seedSourceTags = {
+  both: { preset: 'running', title: '모델과 Alert 생성 룰이 같은 거래를 골랐습니다.' },
+  rule: { preset: 'neutral', title: 'Alert 생성 룰만 고른 거래로 만든 업무입니다. 모델 점수는 기준보다 낮습니다.' },
+};
+
+/**
+ * 씨앗 출처. 모델과 룰이 같이 고른 씨앗이 있으면 "룰 일치", 룰만 고른 씨앗뿐이면 "룰 단독"이다.
+ * 모델만 고른 업무(대부분)와 출처를 모르는 업무에는 그리지 않는다.
+ * @param {{ origin?: 'both' | 'model' | 'rule' }} props
+ */
+export function SeedSourceTag({ origin }) {
+  const spec = seedSourceTags[origin];
+  if (!spec) return null;
+  return <span className="semantic-tag" data-tag="status" data-preset={spec.preset} data-tone={statusTones[spec.preset] ?? 'neutral'}
+    data-emphasis="tint" title={spec.title}>{seedOriginLabels[origin]}</span>;
 }
 
 export function LinkTag({ code, href, children, className = '', ...props }) {

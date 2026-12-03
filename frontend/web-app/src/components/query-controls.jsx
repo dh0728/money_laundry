@@ -10,6 +10,7 @@ import { Button, Icon, IconButton, bindTooltip, hideTooltip } from './components
 import { ActionButton } from './primary-button';
 import { FilterTag, reviewStates, reviewStatusLabel, VerdictTag, verdictLabels } from './semantic-tags';
 import { modelRiskBand, modelRiskLabels } from '../features/settings/model-risk-settings';
+import { hasRuleSeeds, reviewPriority, seedOriginOptions } from '../features/investigation/seed-origin';
 import { createPageCsvZip, printWorkspace } from '../lib/page-export';
 import { downloadVisualizations, hasVisualizations } from '../lib/preview-visual-export.js';
 import JellyRadio from './react-bits/JellyRadio';
@@ -32,7 +33,7 @@ const elapsedOptions = [
 const candidateOptions = [
   { value: 'none', label: '없음' }, { value: 'few', label: '1~2건' }, { value: 'some', label: '3~5건' }, { value: 'many', label: '6건 이상' },
 ];
-const defaultQuery = { sort: '', risks: [], patterns: [], elapsed: [], candidates: [], statuses: [], verdicts: [], assignment: 'all', range: undefined, search: '' };
+const defaultQuery = { sort: '', risks: [], patterns: [], elapsed: [], candidates: [], sources: [], statuses: [], verdicts: [], assignment: 'all', range: undefined, search: '' };
 const caseSearchPlaceholder = 'ID, 탐지 유형, 담당자 검색';
 const searchLimit = 100;
 
@@ -189,6 +190,8 @@ function filterGroups(rows, scope) {
     // 관련 탭의 후보 목록에는 두지 않는다(정렬의 연관 후보순과 같다).
     { key: 'candidates', name: 'candidates', label: '연관 후보',
       options: scope !== 'related-candidates' && rows.some(row => Number.isFinite(row.candidateCount)) ? candidateOptions : [] },
+    // 씨앗 출처: 룰이 고른 씨앗으로 생긴 업무가 있을 때만 둔다(모두 모델이면 가를 것이 없다).
+    { key: 'sources', name: 'source', label: '씨앗 출처', options: hasRuleSeeds(rows) ? seedOriginOptions : [] },
     { key: 'assignment', label: '담당자', options: allowsAssignment(scope) ? scopeOptions : [] },
     { key: 'statuses', name: 'status', label: '처리 상태', options: reviewStates },
     { key: 'verdicts', name: 'verdict', label: '사람 판정', options: scope === 'related-candidates' ? caseVerdicts : [] },
@@ -202,12 +205,14 @@ function caseAmount(row) {
   return amounts.length ? amounts.reduce((sum, value) => sum + value, 0) : undefined;
 }
 
-// 정렬 기준은 다섯 가지고, 기준마다 내림차순(기본)과 오름차순을 고른다.
+// 정렬 기준은 여섯 가지고, 기준마다 내림차순(기본)과 오름차순을 고른다.
 // 조건 값은 내림차순이면 기준 이름('risk'), 오름차순이면 '-asc'를 붙인 이름('risk-asc')이다.
 // 생성일 내림차순은 값이 없는 기본 순서로, 받은 순서(서버는 새로 생긴 업무부터 준다) 그대로다.
 const sortFields = [
   { key: '', label: '생성일순', descending: '최신부터', ascending: '오래된 것부터' },
   { key: 'risk', label: '위험도순', descending: '높은 점수부터', ascending: '낮은 점수부터', read: row => row.score },
+  // 검토 우선순: 위험 구간 → 룰 일치 > 모델 > 룰 단독 → 점수. 룰이 고른 씨앗으로 생긴 업무가 있을 때만 고른다(없으면 위험도순과 같다).
+  { key: 'priority', label: '검토 우선순', descending: '먼저 볼 것부터', ascending: '나중에 볼 것부터', read: reviewPriority, available: hasRuleSeeds },
   { key: 'elapsed', label: '경과일순', descending: '오래된 업무부터', ascending: '새 업무부터', read: row => row.elapsed },
   { key: 'amount', label: '금액순', descending: '큰 금액부터', ascending: '작은 금액부터', read: caseAmount },
   // 연관 후보순은 목록과 대시보드 보드에서만 고른다. 관련 탭의 후보 목록은 지금 업무와 겹치는 근거가 기준이라 넣지 않는다.
@@ -223,6 +228,7 @@ function readSort(sort = '') {
   return { field: sortFields.find(field => sortName(field) === name), ascending };
 }
 const availableSortFields = (rows, scope) => sortFields.filter(field => !field.excludedScopes?.includes(scope)
+  && (!field.available || field.available(rows))
   && (!field.read || rows.some(row => Number.isFinite(field.read(row)))));
 function availableSorts(rows, scope) {
   return availableSortFields(rows, scope).flatMap(field => [
@@ -333,6 +339,7 @@ export function visibleCaseRows(rows, query) {
     && (!query.patterns?.length || query.patterns.includes(patternValue(row)))
     && (!query.elapsed?.length || query.elapsed.includes(elapsedValue(row.elapsed)))
     && (!query.candidates?.length || query.candidates.includes(candidateValue(row.candidateCount)))
+    && (!query.sources?.length || query.sources.includes(row.seedOrigin))
     && (query.assignment === 'all' || row.assigned)
     && inDateRange(row.date, query.range)
     && caseMatchesSearch(row, query.search)
