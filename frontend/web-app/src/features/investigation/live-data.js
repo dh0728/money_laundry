@@ -3,6 +3,7 @@ import { dateFromCode } from '../../components/query-controls.jsx';
 import { wasPreviewCaseRead } from './case-read-state.js';
 import { currentPreviewUser } from '../auth/preview-session-user.js';
 import { applyCandidateCounts } from './case-candidates.js';
+import { seedOrigin } from './seed-origin.js';
 
 // 서버의 사건·거래를 화면이 읽는 행 모양으로 바꾼다. 화면 코드는 이 모양만 안다.
 const kstParts = new Intl.DateTimeFormat('sv-SE', {
@@ -111,6 +112,8 @@ function caseRow(item, transactions, userId, codes) {
     reviewStartedAt: item.reviewStartedAt ?? undefined,
     hour: Number(kstTimestamp(createdAt).slice(11, 13)) - 9, elapsed: item.ageDays,
     score: Math.round((item.summary.riskScore ?? 0) * 100),
+    // 씨앗을 누가 골랐는가. 배지(룰 일치 · 룰 단독)와 검토 우선순 · 씨앗 출처 필터가 쓴다.
+    seedSources: item.summary.seedSources, seedOrigin: seedOrigin(item.summary.seedSources),
     pattern: `${item.summary.primaryType}${share == null ? '' : ` ${Math.round(share * 100)}%`}`,
     related,
     relatedAccounts: new Set(related.flatMap(record => [record.account, record.counterparty])).size,

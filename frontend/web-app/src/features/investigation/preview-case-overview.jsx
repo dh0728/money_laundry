@@ -16,8 +16,9 @@ import { AISummaryPanel } from '../../components/ai-summary-panel';
 import { SectionDownloadHeading } from '../../components/section-download';
 import { csvDownloadEntry } from '../../components/query-controls';
 import { OverviewScoreChart, overviewScorePoints } from './overview-score-chart';
-import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, StatusTag, VerdictTag,
+import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, SeedSourceTag, StatusTag, VerdictTag,
   reviewStatusLabel, verdictLabels } from '../../components/semantic-tags';
+import { seedSourceSummary } from './seed-origin';
 import { TransactionEvidenceTable } from './preview-case-table';
 import { useCaseEvidenceSelection } from './case-evidence-selection';
 import { caseOverviewEvidence, episodeAlertEvidence, relatedJudgments } from './case-overview-evidence';
@@ -388,7 +389,10 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       <Text className="semantic-tag-group">
         {lead && <ModelScoreTag score={lead.score} />}
         <PatternTag>{row.pattern}</PatternTag>
+        <SeedSourceTag origin={row.seedOrigin} />
       </Text>
+      {/* 룰이 고른 씨앗이 있을 때만: 씨앗 가운데 모델과 룰이 겹친 것, 룰만 고른 것 */}
+      {seedSourceSummary(row.seedSources) && <Text className="overview-note">{seedSourceSummary(row.seedSources)}</Text>}
       {focus && <Text><Text as="code">{focus.code}</Text>에 {focus.transactions.size}건 집중</Text>}
       <Box as="ul" className="overview-fact-list">{records.filter(record => Number.isFinite(record.score))
         .toSorted((a, b) => b.score - a.score).map(record => <Box as="li" key={record.code}>
