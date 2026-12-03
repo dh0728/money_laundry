@@ -516,7 +516,7 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
 | GET /api/v1/rule-backtests?ruleId= | 그 룰의 백테스트 기록. 최근 20건. 위 응답의 머리 부분 + `txCount` |
 | POST /api/v1/rule-backtests/{backtestId}/cancel | 취소 요청. 202 와 현재 상태. 줄에 서 있으면 바로 CANCELLED, 돌고 있으면 지금 쿼리가 끝난 뒤 멈춘다. 이미 끝났으면 409 |
 
-- 정의(`definition`): `{schema:2,template,direction?,windowMinutes?,filter,path?,where,then}`. `filter`(세는 거래)는 `{op:"ALL",items[]}` 이고 항목은 `{field,cmp?,value?}` 또는 `{op:"ANY",items[]}` 하나까지다. `where`(적중 조건)는 `{op:"ALL"|"ANY",items[]}` 이고 항목은 `{metric,cmp?,value?}` 또는 한 단계 안쪽 그룹이다. `path` 는 CYCLE·RANDOM 의 `{minHops,maxHops,stepRatioMin,stepRatioMax}`, `direction` 은 STRUCTURING·SAME_AMOUNT 의 `IN`/`OUT`, `then` 은 `ATTACH_EVIDENCE`(`CREATE_ALERT` 는 아직 고를 수 없다). 쓸 수 있는 항목·비교·범위는 카탈로그가 정한다.
+- 정의(`definition`): `{schema:2,template,direction?,windowMinutes?,filter,path?,where,then}`. `filter`(세는 거래)는 `{op:"ALL",items[]}` 이고 항목은 `{field,cmp?,value?}` 또는 `{op:"ANY",items[]}` 하나까지다. `where`(적중 조건)는 `{op:"ALL"|"ANY",items[]}` 이고 항목은 `{metric,cmp?,value?}` 또는 한 단계 안쪽 그룹이다. `path` 는 CYCLE·RANDOM 의 `{minHops,maxHops,stepRatioMin,stepRatioMax}`, `direction` 은 STRUCTURING·SAME_AMOUNT 의 `IN`/`OUT`, `then` 은 `ATTACH_EVIDENCE`(근거로만 표시) 또는 `CREATE_ALERT`(Alert 생성). `CREATE_ALERT` 는 템플릿의 `alert.allowed` 가 true 일 때만 고를 수 있다(거래 한 건이 대상인 LARGE_TX 는 못 고른다). 쓸 수 있는 항목·비교·범위는 카탈로그가 정한다.
 - 저장은 형식(FORMAT)만 통과하면 된다. 값이 빈 초안도 저장된다(`canSave=true, canRun=false`). 저장 때 키 순서를 고정하고 null 을 뺀 정의의 SHA-256 을 `digest` 로 같이 저장한다.
 - 오류: 형식 실패·이름 길이·필수 값 누락 400 `VALIDATION_FAILED`(`detail` 에 첫 사유), 작성자가 아님 403 `FORBIDDEN_ROLE`, 없는 룰·버전 404, DRAFT 가 아니거나 `revision` 이 다름 409 `INVALID_TRANSITION`.
 - 백테스트: 지금 고를 수 있는 템플릿 열 개(유형 여섯 FAN_OUT, FAN_IN, GATHER_SCATTER, SCATTER_GATHER, CYCLE, RANDOM + 일반 넷 LARGE_TX, STRUCTURING, SAME_AMOUNT, PASS_THROUGH)에 모두 평가기가 있다. 전용 스레드 하나가 접수 순서대로 한 번에 하나씩 돌리고, 쿼리 하나는 120초를 넘으면 끊긴다(`errorCode=TIMEOUT`). 서버가 돌던 중에 꺼지면 `INTERRUPTED` 로 남는다.
@@ -562,7 +562,31 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
 - 목록의 적중 숫자: 끝난 실행, 끝난 분석의 적중만 센다.
   - `hitCount` · `lastHitDate`: 그 룰의 운영 적중(`LIVE`) 수(대상 × 날짜)와 가장 최근 거래 기준일. `shadowHitCount`: 지금 시험 운영(SHADOW·PENDING) 중인 버전이 쌓은 적중 수, 그런 버전이 없으면 null.
   - `linkedAlertCount`: 운영 적중의 근거 거래와 공개된 거래가 하나라도 겹치는 Alert 수(병합돼 사라진 Alert 제외). `normalRate`: 그 가운데 사람이 종결한 것에서 정상 ÷ (정상 + 의심) (%), 종결한 것이 없으면 null. Episode 에 편입된 Alert 는 그 Episode 의 판정을 따른다.
-  - `skippedBusySubjects` · `lastRunFailed`: 가장 최근 일일 실행에서 바쁜 계좌라 평가하지 않은 대상 수와 그 실행이 실패했는지. 실행한 적이 없으면 null. `alertedHitCount` 는 Alert 생성을 제공할 때까지 null 이다.
+  - `skippedBusySubjects` · `lastRunFailed`: 가장 최근 일일 실행에서 바쁜 계좌라 평가하지 않은 대상 수와 그 실행이 실패했는지. 실행한 적이 없으면 null. `alertedHitCount` 는 아직 계산하지 않는다(null).
+- Alert 생성(`then: CREATE_ALERT`): 운영 중(`ACTIVE`)인 룰의 적중 근거 거래가 모델이 고른 거래와 함께 Alert 생성의 **씨앗**이 된다. 룰이 따로 Alert 를 만드는 것이 아니라 씨앗을 더 공급하는 것이고, 묶는 방식은 Alert 생성 설정을 따른다. 다른 씨앗과 이어지지 않는 거래는 Alert 가 되지 않고 근거로만 남는다.
+  - 분석은 ALERTS 단계에서 룰 일일 실행이 끝난 뒤 그 분석이 쓸 룰 씨앗을 자기 run 에 한 번 고정한다(`analysis.runs.rule_seeds`). 이 분석과 그 앞 분석들이 만든 운영 적중(`LIVE`) 가운데 적중 당시 THEN 이 Alert 생성이던 것의 근거 거래다. 시험 운영(`SHADOW`)의 적중과 근거로만 표시하는 룰의 적중은 씨앗이 아니다.
+  - 룰을 중지하거나 새 버전으로 바꿔도 이미 생긴 적중은 씨앗으로 남는다(조사 중인 Alert 가 줄어들지 않게). 같은 날짜를 다시 검사해 적중이 사라지면 그 뒤 분석에서는 씨앗이 아니다.
+  - 근거의 `seeds[]` 에서 룰이 고른 씨앗은 `rules`(룰 버전 번호들)를 갖는다. 모델만 고른 씨앗에는 이 키가 없다. 룰만 고른 씨앗은 `ruleOnly:true` 를 같이 갖고 모델 점수가 임계값 미만이며(`score < threshold`. 씨앗 보강으로 올린 씨앗도 임계값 미만이라 점수만으로는 둘을 가를 수 없다), 모델이 채점한 적이 없는 거래는 씨앗이 되지 않는다.
+  - 사건 요약(`summary`)의 `seedSources` = `{both,model,rule}` 는 그 사건의 씨앗을 누가 골랐는지다. `both` 는 모델(또는 씨앗 보강)과 룰이 같이 고른 씨앗, `model` 은 모델만(씨앗 보강 포함), `rule` 은 룰만 고른 씨앗의 수이고 셋의 합이 `seedCount` 다. board 의 사건 행에도 실린다. `model`·`both` 가 0 이고 `rule` 만 있으면 룰만으로 생긴 사건이다. 룰 씨앗이 생기기 전에 만든 요약에는 이 키가 없고, 없으면 전부 모델로 본다. 씨앗 보강은 모델 씨앗에서만 출발한다.
+  - 한 룰 버전이 고른 거래가 너무 많으면(`app.rules.alert-seed-limit`, 기본 100,000건. 근거 거래가 적은 버전부터 담는다) 그 버전은 그 분석의 씨앗에서 빠지고 `rule_seeds.skippedVersionIds` 에 남는다. 그 적중은 근거로는 계속 보인다.
+
+### Alert 생성 설정
+
+씨앗을 Alert 로 묶는 방식과 그 값이다. 초안(`DRAFT`)으로 저장한 뒤 적용한다. 적용하면 초안이 `ACTIVE` 가 되고 적용 중이던 설정은 `RETIRED` 가 된다. `ACTIVE` 는 늘 하나, `DRAFT` 는 하나까지다. 조회 · 검증은 STAFF·ADMIN, 초안 저장 · 삭제 · 적용은 ADMIN 만 한다(아니면 403). 적용한 설정은 **그 뒤 ALERTS 단계에 들어가는 분석부터** 쓰인다. 분석은 ALERTS 단계에 들어갈 때 적용 중인 설정을 자기 run 에 고정하고(`analysis.runs.alert_setting_id`·`alert_policy`), 단계가 다시 돌거나 그 사이 설정이 바뀌어도 고정한 설정으로 Alert 를 만든다. 정책 이름이 다른 설정으로 만든 OPEN Alert 는 동결되어 더 자라지 않고(`FROZEN_LEGACY`), 새 씨앗은 새 설정으로 새 Alert 가 된다. 기본값과 같은 값의 설정은 정책 이름이 `block-pin-3` 그대로라 아무것도 동결하지 않는다.
+
+| 요청 | 입력 / 응답 |
+|---|---|
+| GET /api/v1/alert-settings | `{catalog,active,draft,history[],canApply}`. `catalog` 는 `resources/rules/alert-settings.json` 그대로다: `{schema,defaultMethod,defaultPolicyVersion,methods[{key(ALGORITHM/SIMPLE_LINK),label,available,note?,versionPrefix,description,groups[{key,label,description}],fields[{key,group,label,kind(INTEGER/HOURS/DECIMAL/RATIO_PERCENT),unit,min,max,step,default,choices?,description}],rules[{left,cmp,right,message}]}]}`. `active`·`draft`·`history[]` 의 한 줄은 `{settingId,method,methodLabel,params{},policyVersion,isDefault,status(DRAFT/ACTIVE/RETIRED),author,savedAt,comment,appliedBy,appliedAt,retiredAt}`. `draft` 는 없으면 null 이고 `sameAsActive`(적용 중인 설정과 값이 같은가)가 더 붙는다. `history[]` 는 물러난 설정이고 최근 것부터 50개다. `author`·`appliedBy` 는 이름이며 처음부터 있는 기본값 줄은 둘 다 null 이다. `canApply` 는 ADMIN 인가 |
+| POST /api/v1/alert-settings/validate | 저장 없이 검증. `{method,params?}` → `{ok,problems[{field,message}],params{},policyVersion,isDefault,sameAsActive}`. `problems[].field` 는 값의 키이고 묶는 방식 자체의 문제면 `method` 다. `ok` 가 false 면 `policyVersion`·`isDefault`·`sameAsActive` 는 null |
+| PUT /api/v1/alert-settings/draft | 초안 저장. `{method,params?}` → GET 응답. 초안이 없으면 만들고 있으면 그 줄을 고쳐 쓴다(`settingId` 가 그대로다). 검증을 통과하지 못하면 400(`detail` 은 첫 번째 문제). 적용 중인 설정과 같은 값도 저장은 된다 |
+| DELETE /api/v1/alert-settings/draft | 초안 삭제. 204. 초안이 없으면 404 |
+| POST /api/v1/alert-settings/draft/apply | 초안 적용. `{policyVersion,comment}` → GET 응답. `policyVersion` 은 화면이 보고 있던 초안의 것이고, 저장된 초안과 다르면 409. `comment` 가 비었으면 400. 초안이 없거나 적용 중인 설정과 값이 같으면 409 |
+
+- `params` 는 화면 단위의 값이다. `HOURS` 는 시간 수, `RATIO_PERCENT` 는 %. 안 준 값은 기본값으로 채우고, 카탈로그에 없는 키는 거절한다. DB 에는 워커 정책의 필드와 단위로 저장한다: 시간은 마이크로초(시간 수 × 3,600,000,000), 금액 비 하한(`amount_ratio_percent`)은 약분한 분수 `ratio_num` / `ratio_den`(80 → 4 / 5).
+- 값 사이의 규칙(`rules`): `left` 가 `right` 보다 작으면 안 된다. 부채꼴의 최대 폭 ≥ 이웃 간격, Alert 의 최대 기간 ≥ 이어지는 두 거래의 최대 간격.
+- `policyVersion` 은 그 설정으로 만든 Alert 의 근거에 남는 정책 이름이다. 값이 전부 기본값이면 `block-pin-3`, 하나라도 다르면 `alg-<지문 앞 12자>`(단순 계좌 연결은 `simple-`). 지문은 키 순서를 고정한 `{method,params}`(저장 모양)의 SHA-256 이라 값이 같으면 이름이 같다. 지난 설정과 같은 값을 다시 적용하면 그 설정과 같은 이름이 된다.
+- 묶는 방식은 둘이다. `ALGORITHM`(Alert 생성 알고리즘)은 씨앗 사이의 구조 관계로 묶는다. `SIMPLE_LINK`(단순 계좌 연결)는 같은 계좌(송금이든 수취든)에서 시간순으로 이웃한 두 씨앗의 간격이 `link_gap_us` 이하이면 잇고, 이어진 씨앗을 한 Alert 로 묶는다. 금액과 방향은 보지 않고, 연결 거래와 참고 거래는 붙지 않는다. 근거의 관계 이름은 `SHARED_ACCOUNT`(이은 두 씨앗) 하나다. 크기(`core_max`)나 기간(`span_max_us`) 상한을 넘기는 연결은 합치지 않고 경계 연결(`BOUNDARY_CAP`·`BOUNDARY_SPAN`)로 남기며, 거래가 `hub_min_activity` 건 이상인 계좌로는 잇지 않는다(0 이면 끔).
+- 방식마다 바꿀 수 있는 값이 다르다. 다른 방식의 값을 보내면 거절한다. `SIMPLE_LINK` 는 값이 기본값이어도 기본 설정이 아니다(정책 이름 `simple-…`).
 
 ## 13. 설정
 
