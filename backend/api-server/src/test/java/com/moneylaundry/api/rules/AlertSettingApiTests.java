@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moneylaundry.api.TestcontainersConfiguration;
 import com.moneylaundry.api.analysis.AnalysisScheduler;
 import com.moneylaundry.api.rules.alertsetting.AlertSettingCatalog;
+import com.moneylaundry.api.rules.engine.AlertInputStep;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,7 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/** Alert 생성 설정의 조회 · 검증 · 초안 저장 · 삭제 · 적용을 실제 로그인 세션과 HTTP 경로로 확인한다. */
+/** Alert 생성 설정의 조회 · 검증 · 초안 저장 · 삭제 · 적용을 실제 로그인 세션과 HTTP 경로로 확인하고, 분석에 설정이 고정되는 것을 확인한다. */
 @SpringBootTest(properties = {"spring.profiles.active=local"})
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -34,6 +35,7 @@ class AlertSettingApiTests {
   @Autowired JdbcTemplate jdbc;
   @Autowired PasswordEncoder encoder;
   @Autowired AlertSettingCatalog catalog;
+  @Autowired AlertInputStep inputStep;
   @MockitoBean AnalysisScheduler scheduler;
   MockHttpSession session;
   String token;
@@ -42,6 +44,8 @@ class AlertSettingApiTests {
   @BeforeEach
   @AfterEach
   void reset() {
+    // 설정을 고정한 분석(run)이 설정 줄을 가리키므로 먼저 비운다
+    jdbc.execute("truncate analysis.jobs cascade");
     jdbc.update("delete from rules.alert_settings where author_id is not null");
     jdbc.update(
         "update rules.alert_settings set status='ACTIVE',retired_at=null where author_id is null");
@@ -112,6 +116,135 @@ class AlertSettingApiTests {
         String.class);
   }
 
+  /** 분석 한 번. seq 는 입력 순번이고 분석마다 달라야 한다. */
+  UUID analysis(long seq) {
+    UUID run = UUID.randomUUID();
+    long job =
+        jdbc.queryForObject(
+            """
+            insert into analysis.jobs
+              (status,analysis_date,threshold_value,current_stage,analysis_cutoff_at,business_at)
+            values('COMPLETED',date '2099-01-01' + ?,.7,'COMPLETE',now(),now()) returning job_id
+            """,
+            Long.class,
+            (int) seq);
+    jdbc.update(
+        """
+        insert into analysis.runs(run_id,job_id,input_revision,status,input_seq)
+        values(?,?,1,'ACTIVE',?)
+        """,
+        run,
+        job,
+        seq);
+    return run;
+  }
+
+  /** 그 분석에 고정된 설정. "정책 이름/묶는 방식/최대 거래 수". 고정되지 않았으면 빈 문자열. */
+  String pinned(UUID run) {
+    return jdbc.queryForObject(
+        """
+        select concat_ws('/',alert_policy->>'policyVersion',alert_policy->>'method',
+          alert_policy->'params'->>'core_max')
+        from analysis.runs where run_id=?
+        """,
+        String.class,
+        run);
+  }
+
+  @Test
+  void the_active_setting_is_pinned_to_an_analysis_once() throws Exception {
+    UUID first = analysis(1);
+    assertThat(pinned(first)).isEmpty();
+    inputStep.freeze(first);
+    assertThat(pinned(first)).isEqualTo("block-pin-3/ALGORITHM/64");
+    // 워커가 읽는 사본의 값은 설정 줄의 값과 같다
+    assertThat(
+            jdbc.queryForObject(
+                """
+                select r.alert_policy->'params'=s.params from analysis.runs r
+                join rules.alert_settings s on s.setting_id=r.alert_setting_id where r.run_id=?
+                """,
+                Boolean.class,
+                first))
+        .isTrue();
+
+    login("admin");
+    var saved = json(send(put(URL + "/draft"), input(Map.of("core_max", 32))));
+    String version = object(saved.get("draft")).get("policyVersion").toString();
+    // 초안은 고정되지 않는다. 적용 중인 설정만 고정된다.
+    UUID second = analysis(2);
+    inputStep.freeze(second);
+    assertThat(pinned(second)).isEqualTo("block-pin-3/ALGORITHM/64");
+    send(post(URL + "/draft/apply"), apply(version, "묶음을 작게")).andExpect(status().isOk());
+
+    // 이미 고정한 분석은 단계가 다시 돌아도, 그 사이 설정이 바뀌어도 그대로다
+    inputStep.freeze(first);
+    inputStep.freeze(second);
+    assertThat(pinned(first)).isEqualTo("block-pin-3/ALGORITHM/64");
+    assertThat(pinned(second)).isEqualTo("block-pin-3/ALGORITHM/64");
+    // 새 설정은 적용한 뒤 ALERTS 단계에 들어가는 분석부터 쓰인다
+    UUID third = analysis(3);
+    inputStep.freeze(third);
+    assertThat(pinned(third)).isEqualTo(version + "/ALGORITHM/32");
+  }
+
+  static Map<String, Object> simple(Map<String, Object> params) {
+    var body = new LinkedHashMap<String, Object>();
+    body.put("method", "SIMPLE_LINK");
+    body.put("params", params);
+    return body;
+  }
+
+  @Test
+  void simple_account_linking_is_saved_applied_and_pinned_like_the_algorithm() throws Exception {
+    login("admin");
+    // 방식마다 바꿀 수 있는 값이 다르다. 값 사이의 규칙도 방식의 것을 본다.
+    send(post(URL + "/validate"), simple(Map.of("hop_lag_us", 24)))
+        .andExpect(jsonPath("$.ok").value(false))
+        .andExpect(jsonPath("$.problems[0].field").value("hop_lag_us"));
+    send(post(URL + "/validate"), simple(Map.of("link_gap_us", 48, "span_max_us", 24)))
+        .andExpect(jsonPath("$.ok").value(false))
+        .andExpect(jsonPath("$.problems[0].field").value("span_max_us"));
+    send(put(URL + "/draft"), simple(Map.of("link_gap_us", 48, "span_max_us", 24)))
+        .andExpect(status().isBadRequest());
+    // 값을 안 바꿔도 묶는 방식이 다르면 기본 설정이 아니다
+    var plain = json(send(post(URL + "/validate"), simple(Map.of())));
+    assertThat(plain.get("ok")).isEqualTo(true);
+    assertThat(plain.get("policyVersion").toString()).matches("simple-[0-9a-f]{12}");
+    assertThat(plain.get("isDefault")).isEqualTo(false);
+    assertThat(plain.get("sameAsActive")).isEqualTo(false);
+
+    var saved =
+        json(send(put(URL + "/draft"), simple(Map.of("link_gap_us", 96, "hub_min_activity", 0))));
+    var draft = object(saved.get("draft"));
+    String version = draft.get("policyVersion").toString();
+    assertThat(version).matches("simple-[0-9a-f]{12}").isNotEqualTo(plain.get("policyVersion"));
+    assertThat(draft).containsEntry("method", "SIMPLE_LINK").containsEntry("isDefault", false);
+    assertThat(object(draft.get("params")))
+        .containsOnlyKeys(
+            "link_gap_us", "core_max", "span_max_us", "hub_min_activity", "hub_window_us")
+        .containsEntry("link_gap_us", 96)
+        .containsEntry("core_max", 64)
+        .containsEntry("hub_min_activity", 0);
+    send(post(URL + "/draft/apply"), apply(version, "단순 연결로 바꿔 본다"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.active.method").value("SIMPLE_LINK"))
+        .andExpect(jsonPath("$.active.policyVersion").value(version));
+    // 시간은 마이크로초로 저장한다
+    assertThat(
+            jdbc.queryForObject(
+                """
+                select concat_ws('/',method,params->>'link_gap_us',params->>'hub_min_activity')
+                from rules.alert_settings where status='ACTIVE'
+                """,
+                String.class))
+        .isEqualTo("SIMPLE_LINK/345600000000/0");
+
+    UUID run = analysis(1);
+    inputStep.freeze(run);
+    assertThat(pinned(run)).isEqualTo(version + "/SIMPLE_LINK/64");
+  }
+
   @Test
   void the_seeded_default_matches_the_catalog_defaults() {
     // V4 가 넣은 기본값 줄과 카탈로그 기본값을 저장 모양으로 바꾼 것이 같아야 한다. 다르면 기본값이 기본 정책 이름을 잃는다.
@@ -170,10 +303,7 @@ class AlertSettingApiTests {
     send(post(URL + "/validate"), input(Map.of("star_gap_us", 200, "star_width_us", 100)))
         .andExpect(jsonPath("$.ok").value(false))
         .andExpect(jsonPath("$.problems[0].field").value("star_width_us"));
-    // 아직 제공하지 않는 방식, 없는 방식
-    send(post(URL + "/validate"), Map.of("method", "SIMPLE_LINK"))
-        .andExpect(jsonPath("$.ok").value(false))
-        .andExpect(jsonPath("$.problems[0].field").value("method"));
+    // 없는 방식
     send(post(URL + "/validate"), Map.of("method", "NONE"))
         .andExpect(jsonPath("$.ok").value(false))
         .andExpect(jsonPath("$.problems[0].field").value("method"));
@@ -197,7 +327,7 @@ class AlertSettingApiTests {
   void admin_saves_one_draft_rewrites_it_and_discards_it() throws Exception {
     login("admin");
     send(put(URL + "/draft"), input(Map.of("core_max", 1))).andExpect(status().isBadRequest());
-    send(put(URL + "/draft"), Map.of("method", "SIMPLE_LINK")).andExpect(status().isBadRequest());
+    send(put(URL + "/draft"), Map.of("method", "NONE")).andExpect(status().isBadRequest());
     assertThat(counts()).isEqualTo("1/0/1");
 
     var saved = json(send(put(URL + "/draft"), input(Map.of("core_max", 32))));

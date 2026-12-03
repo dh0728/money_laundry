@@ -13,13 +13,18 @@ import json
 
 from psycopg.rows import dict_row
 
+from alerts.alert_policy import load as load_policy
 from alerts.alert_scope import INPUT_ROWS, WINDOW_SCORES, Scope
 from alerts.block_graph import BlockPolicy, build_block_graphs
 from alerts.flow_graph import EdgeTable, FlowIndex, FlowGraph, Witness, GraphBudgetExceeded
 from alerts.seed_promotion import promote
+from alerts.simple_link import SimplePolicy, build_simple_graphs
 from common.run_fence import lock_stage, save_checkpoint
 from common.worker_transport import ProtocolError
 
+# The generator policy of this process. save_alerts replaces it with the Alert generation
+# setting pinned to its run (alerts/alert_policy.py); a run without one keeps this default.
+# Its type picks the generator: BlockPolicy -> block_graph, SimplePolicy -> simple_link.
 POLICY = BlockPolicy()
 USD_MICROS = 1_000_000
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -72,9 +77,10 @@ def _build_graphs(rows, seeds, seed_groups=(), context_eligible=None):
         for tx_id, row in sorted(rows.items()):
             source.add(tx_id, row['occurred_at'], row['from_bank_id'], row['from_account_id'],
                        row['to_bank_id'], row['to_account_id'], row.get('amount_usd'))
+    build = build_simple_graphs if isinstance(POLICY, SimplePolicy) else build_block_graphs
     try:
-        batch = build_block_graphs(FlowIndex(source.edges), seeds, POLICY, seed_groups=seed_groups,
-                                   context_eligible=context_eligible)
+        batch = build(FlowIndex(source.edges), seeds, POLICY, seed_groups=seed_groups,
+                      context_eligible=context_eligible)
     except GraphBudgetExceeded as error:
         raise ProtocolError('Alert graph budget exceeded: ' + str(error)) from error
     return GraphBatch(batch.graphs, batch.unassigned, batch.rejected_relations, batch.policy_digest,
@@ -353,6 +359,7 @@ def run(connection, execution, context):
 
 
 def save_alerts(connection, execution):
+    global POLICY
     if not connection.autocommit:
         raise ProtocolError('Autocommit connection required')
     # Retry a successfully prepared stage without rebuilding the full ledger.
@@ -368,10 +375,16 @@ def save_alerts(connection, execution):
                 return
     started = perf_counter()
     timings = {}
+    # One stage runs per process, so the run's pinned setting becomes the module policy that
+    # every helper here and alert_plan_preparation read. A setting this code cannot run fails
+    # the stage (ValueError -> WORKER_INPUT_INVALID); it never falls back to the default.
+    pinned = load_policy(connection, execution.run_id)
+    if pinned is not None:
+        POLICY = pinned
     threshold,business_at = connection.execute('SELECT threshold_value,business_at FROM analysis.jobs WHERE job_id=%s', (execution.job_id,)).fetchone()
     if threshold is None:
         raise ProtocolError('Frozen threshold is required')
-    scope = Scope(connection, execution.run_id)
+    scope = Scope(connection, execution.run_id, timedelta(microseconds=POLICY.span_max_us))
     # Only the decisions a seed, seed promotion or CONTEXT member can use are held: scores at or
     # above their own threshold, or at or above the lower of the promotion floor and
     # context_score_min. Lower scores decide nothing here and are fetched on demand through

@@ -30,7 +30,7 @@ class FlywayMigrationTests {
             jdbc.queryForList(
                 "select version from flyway_schema_history where success and version is not null order by installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3", "4");
+        .containsExactly("1", "2", "3", "4", "5");
     assertThat(
             jdbc.queryForList(
                 "select role||'='||count(*) from core.users group by role", String.class))
@@ -61,6 +61,12 @@ class FlywayMigrationTests {
                 "select method||'/'||policy_version||'/'||status from rules.alert_settings",
                 String.class))
         .containsExactly("ALGORITHM/block-pin-3/ACTIVE");
+    // V5: 분석 run 에 Alert 생성 설정을 고정하는 열
+    assertThat(
+            jdbc.queryForList(
+                "select column_name::text from information_schema.columns where table_schema='analysis' and table_name='runs' and column_name like 'alert_%' order by 1",
+                String.class))
+        .containsExactly("alert_policy", "alert_setting_id");
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema='public'",

@@ -58,10 +58,9 @@
     {
       "key": "SIMPLE_LINK",
       "label": "단순 계좌 연결",
-      "available": false,
-      "note": "아직 제공하지 않는다.",
+      "available": true,
       "versionPrefix": "simple",
-      "description": "씨앗끼리 송금 · 수취 계좌를 하나라도 공유하면 같은 Alert 로 묶는다. 금액과 방향은 보지 않는다.",
+      "description": "씨앗끼리 송금 · 수취 계좌를 하나라도 공유하면 같은 Alert 로 묶는다. 금액과 방향은 보지 않는다. 연결 거래와 참고 거래는 붙지 않는다.",
       "groups": [
         {"key": "LINK", "label": "연결", "description": "같은 계좌에서 시간순으로 이웃한 두 씨앗을 잇는 조건."},
         {"key": "LIMIT", "label": "크기 · 기간 상한", "description": "Alert 하나가 커지는 것을 막는다. 상한에 걸리면 합치지 않고 \"연결됨\" 기록만 남긴다."},
