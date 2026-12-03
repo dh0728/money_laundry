@@ -19,7 +19,8 @@ const row = (base, changes) => ({ ...base, ...changes });
 
 const button = name => screen.getByRole('button', { name });
 const problem = (status, code, detail) => new ApiError({ type: 'about:blank', title: code, status, code, detail });
-const lastChecked = () => vi.mocked(validateAlertSetting).mock.calls.at(-1)[0];
+// 아직 검증을 한 번도 묻지 않았으면 undefined 다(기다리는 동안 다시 본다)
+const lastChecked = () => vi.mocked(validateAlertSetting).mock.calls.at(-1)?.[0];
 const coreMaxLabel = 'Alert 하나의 최대 거래 수';
 
 let base;
@@ -36,6 +37,8 @@ const savedDraft = () => row(base.active, {
 });
 
 beforeEach(async () => {
+  // jsdom 에는 scrollIntoView 가 없다. 선택 상자(Radix Select)는 열릴 때 고른 항목으로 스크롤한다.
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
   base = await sampleView();
   vi.mocked(fetchAlertSettings).mockResolvedValue(base);
   vi.mocked(validateAlertSetting).mockImplementation(input => Promise.resolve(checked(input)));
