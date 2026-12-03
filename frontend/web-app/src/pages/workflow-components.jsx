@@ -461,7 +461,7 @@ function Workflow({ kind, view, dashboard, overview }) {
   if (kind === 'case-readonly') return <Panel><Heading>읽기 전용</Heading></Panel>;
   if (kind === 'backtest') return <LiveRuleBacktest initialRule={overview?.rule}
     registerTableTools={overview?.registerTableTools} actionsHost={overview?.actionsHost} />;
-  if (kind === 'alert-settings') return <LiveAlertSettings />;
+  if (kind === 'alert-settings') return <LiveAlertSettings actionsHost={overview?.actionsHost} />;
   if (kind === 'rules-list') return <LiveRuleList initialRule={overview?.rule}
     registerTableTools={overview?.registerTableTools} actionsHost={overview?.actionsHost} />;
   return <MotionConfig reducedMotion={appearance.reduced ? 'always' : 'never'}>

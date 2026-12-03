@@ -24,3 +24,6 @@
   gap: var(--aml-space-12);
 }
 .alert-setting-note { color: var(--muted-text); font-size: var(--aml-type-caption-size) }
+
+/* 고치기: 검증이 준 문제와 저장 · 적용 실패 문구 */
+.alert-setting-problem { color: var(--aml-figma-contents-status-danger-default) }
