@@ -564,6 +564,23 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
   - `linkedAlertCount`: 운영 적중의 근거 거래와 공개된 거래가 하나라도 겹치는 Alert 수(병합돼 사라진 Alert 제외). `normalRate`: 그 가운데 사람이 종결한 것에서 정상 ÷ (정상 + 의심) (%), 종결한 것이 없으면 null. Episode 에 편입된 Alert 는 그 Episode 의 판정을 따른다.
   - `skippedBusySubjects` · `lastRunFailed`: 가장 최근 일일 실행에서 바쁜 계좌라 평가하지 않은 대상 수와 그 실행이 실패했는지. 실행한 적이 없으면 null. `alertedHitCount` 는 Alert 생성을 제공할 때까지 null 이다.
 
+### Alert 생성 설정
+
+씨앗을 Alert 로 묶는 방식과 그 값이다. 초안(`DRAFT`)으로 저장한 뒤 적용한다. 적용하면 초안이 `ACTIVE` 가 되고 적용 중이던 설정은 `RETIRED` 가 된다. `ACTIVE` 는 늘 하나, `DRAFT` 는 하나까지다. 조회 · 검증은 STAFF·ADMIN, 초안 저장 · 삭제 · 적용은 ADMIN 만 한다(아니면 403). **지금은 저장과 이력만 한다. 워커는 아직 이 설정을 읽지 않으므로 적용해도 Alert 생성 결과는 바뀌지 않는다.**
+
+| 요청 | 입력 / 응답 |
+|---|---|
+| GET /api/v1/alert-settings | `{catalog,active,draft,history[],canApply}`. `catalog` 는 `resources/rules/alert-settings.json` 그대로다: `{schema,defaultMethod,defaultPolicyVersion,methods[{key(ALGORITHM/SIMPLE_LINK),label,available,note?,versionPrefix,description,groups[{key,label,description}],fields[{key,group,label,kind(INTEGER/HOURS/DECIMAL/RATIO_PERCENT),unit,min,max,step,default,choices?,description}],rules[{left,cmp,right,message}]}]}`. `active`·`draft`·`history[]` 의 한 줄은 `{settingId,method,methodLabel,params{},policyVersion,isDefault,status(DRAFT/ACTIVE/RETIRED),author,savedAt,comment,appliedBy,appliedAt,retiredAt}`. `draft` 는 없으면 null 이고 `sameAsActive`(적용 중인 설정과 값이 같은가)가 더 붙는다. `history[]` 는 물러난 설정이고 최근 것부터 50개다. `author`·`appliedBy` 는 이름이며 처음부터 있는 기본값 줄은 둘 다 null 이다. `canApply` 는 ADMIN 인가 |
+| POST /api/v1/alert-settings/validate | 저장 없이 검증. `{method,params?}` → `{ok,problems[{field,message}],params{},policyVersion,isDefault,sameAsActive}`. `problems[].field` 는 값의 키이고 묶는 방식 자체의 문제면 `method` 다. `ok` 가 false 면 `policyVersion`·`isDefault`·`sameAsActive` 는 null |
+| PUT /api/v1/alert-settings/draft | 초안 저장. `{method,params?}` → GET 응답. 초안이 없으면 만들고 있으면 그 줄을 고쳐 쓴다(`settingId` 가 그대로다). 검증을 통과하지 못하면 400(`detail` 은 첫 번째 문제). 적용 중인 설정과 같은 값도 저장은 된다 |
+| DELETE /api/v1/alert-settings/draft | 초안 삭제. 204. 초안이 없으면 404 |
+| POST /api/v1/alert-settings/draft/apply | 초안 적용. `{policyVersion,comment}` → GET 응답. `policyVersion` 은 화면이 보고 있던 초안의 것이고, 저장된 초안과 다르면 409. `comment` 가 비었으면 400. 초안이 없거나 적용 중인 설정과 값이 같으면 409 |
+
+- `params` 는 화면 단위의 값이다. `HOURS` 는 시간 수, `RATIO_PERCENT` 는 %. 안 준 값은 기본값으로 채우고, 카탈로그에 없는 키는 거절한다. DB 에는 워커 정책의 필드와 단위로 저장한다: 시간은 마이크로초(시간 수 × 3,600,000,000), 금액 비 하한(`amount_ratio_percent`)은 약분한 분수 `ratio_num` / `ratio_den`(80 → 4 / 5).
+- 값 사이의 규칙(`rules`): `left` 가 `right` 보다 작으면 안 된다. 부채꼴의 최대 폭 ≥ 이웃 간격, Alert 의 최대 기간 ≥ 이어지는 두 거래의 최대 간격.
+- `policyVersion` 은 그 설정으로 만든 Alert 의 근거에 남는 정책 이름이다. 값이 전부 기본값이면 `block-pin-3`, 하나라도 다르면 `alg-<지문 앞 12자>`(단순 계좌 연결은 `simple-`). 지문은 키 순서를 고정한 `{method,params}`(저장 모양)의 SHA-256 이라 값이 같으면 이름이 같다. 지난 설정과 같은 값을 다시 적용하면 그 설정과 같은 이름이 된다.
+- `SIMPLE_LINK`(단순 계좌 연결)는 `available:false` 라 아직 고를 수 없다.
+
 ## 13. 설정
 
 | API | 내용 |

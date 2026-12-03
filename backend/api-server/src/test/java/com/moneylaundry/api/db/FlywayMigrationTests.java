@@ -30,7 +30,7 @@ class FlywayMigrationTests {
             jdbc.queryForList(
                 "select version from flyway_schema_history where success and version is not null order by installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3");
+        .containsExactly("1", "2", "3", "4");
     assertThat(
             jdbc.queryForList(
                 "select role||'='||count(*) from core.users group by role", String.class))
@@ -55,6 +55,12 @@ class FlywayMigrationTests {
                 String.class))
         .containsExactly(
             "review.case_notifications", "review.notifications", "rules.notifications");
+    // V4: Alert 생성 설정. 처음부터 기본값 한 줄이 적용 중이다.
+    assertThat(
+            jdbc.queryForList(
+                "select method||'/'||policy_version||'/'||status from rules.alert_settings",
+                String.class))
+        .containsExactly("ALGORITHM/block-pin-3/ACTIVE");
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema='public'",
