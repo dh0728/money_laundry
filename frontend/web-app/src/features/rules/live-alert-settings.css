@@ -1,0 +1,26 @@
+/* Alert 생성 설정. 카드 · 사실 목록 · 표는 룰 화면의 것(.backtest-card, .rule-condition-facts, 공용 표)을 그대로 쓰고 여기에는 배치만 둔다. */
+.workflow-alert-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--workspace-gap);
+  align-self: start;
+  padding-block-end: var(--account-footer-reserve);
+}
+.workflow-alert-settings > * { min-inline-size: 0 }
+
+/* 값: 묶음마다 이름 · 설명 · 값 목록 */
+.alert-setting-values { display: grid; gap: var(--aml-space-12); overflow-wrap: anywhere }
+.alert-setting-values :is(p, dl, dd) { margin: 0 }
+.alert-setting-group { display: grid; gap: var(--aml-space-6) }
+.alert-setting-group h3 {
+  margin: 0;
+  font-size: var(--aml-type-label-size);
+  font-weight: var(--aml-type-section-title-weight);
+  line-height: var(--aml-type-label-lineHeight);
+}
+/* 값마다 설명이 붙어 룰 상세의 사실 목록보다 칸을 넓게 잡는다 */
+.rule-condition-facts.alert-setting-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--backtest-card-min-width)), 1fr));
+  gap: var(--aml-space-12);
+}
+.alert-setting-note { color: var(--muted-text); font-size: var(--aml-type-caption-size) }

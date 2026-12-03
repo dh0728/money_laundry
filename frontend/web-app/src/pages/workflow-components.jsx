@@ -13,6 +13,7 @@ import { ScreenActions } from '../components/screen-actions';
 import { SectionDownloadHeading } from '../components/section-download';
 import { CountTag, LinkTag, PatternTag, StatusTag, VerdictTag, verdictLabels } from '../components/semantic-tags';
 import { csvDownloadEntry, inDateRange, LocalQueryTools, matchesSearch } from '../components/query-controls';
+import { LiveAlertSettings } from '../features/rules/live-alert-settings';
 import { LiveRuleBacktest } from '../features/rules/live-rule-backtest';
 import { LiveRuleList } from '../features/rules/live-rule-list';
 import { liveActiveRules, liveRules, refreshLiveRules } from '../features/rules/live-rule-store';
@@ -460,6 +461,7 @@ function Workflow({ kind, view, dashboard, overview }) {
   if (kind === 'case-readonly') return <Panel><Heading>읽기 전용</Heading></Panel>;
   if (kind === 'backtest') return <LiveRuleBacktest initialRule={overview?.rule}
     registerTableTools={overview?.registerTableTools} actionsHost={overview?.actionsHost} />;
+  if (kind === 'alert-settings') return <LiveAlertSettings />;
   if (kind === 'rules-list') return <LiveRuleList initialRule={overview?.rule}
     registerTableTools={overview?.registerTableTools} actionsHost={overview?.actionsHost} />;
   return <MotionConfig reducedMotion={appearance.reduced ? 'always' : 'never'}>

@@ -34,6 +34,8 @@ export const frames = [
   ['3420:11402', 'rule-engine/draft-list'],
   ['3420:11917', 'rule-engine/draft-create'],
   ['3420:12337', 'rule-engine/draft-backtest'],
+  // Figma 에 없는 화면이라 프레임 번호 자리에 화면 이름을 적는다.
+  ['local:alert-settings', 'rule-engine/alert-settings'],
   ['3456:12547', 'rule-engine/draft-list/reason'],
   ['3031:7805', 'dashboard/all'],
   ['3031:7466', 'dashboard/mine'],
