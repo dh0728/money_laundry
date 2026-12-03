@@ -516,7 +516,7 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
 | GET /api/v1/rule-backtests?ruleId= | 그 룰의 백테스트 기록. 최근 20건. 위 응답의 머리 부분 + `txCount` |
 | POST /api/v1/rule-backtests/{backtestId}/cancel | 취소 요청. 202 와 현재 상태. 줄에 서 있으면 바로 CANCELLED, 돌고 있으면 지금 쿼리가 끝난 뒤 멈춘다. 이미 끝났으면 409 |
 
-- 정의(`definition`): `{schema:2,template,direction?,windowMinutes?,filter,path?,where,then}`. `filter`(세는 거래)는 `{op:"ALL",items[]}` 이고 항목은 `{field,cmp?,value?}` 또는 `{op:"ANY",items[]}` 하나까지다. `where`(적중 조건)는 `{op:"ALL"|"ANY",items[]}` 이고 항목은 `{metric,cmp?,value?}` 또는 한 단계 안쪽 그룹이다. `path` 는 CYCLE·RANDOM 의 `{minHops,maxHops,stepRatioMin,stepRatioMax}`, `direction` 은 STRUCTURING·SAME_AMOUNT 의 `IN`/`OUT`, `then` 은 `ATTACH_EVIDENCE`(`CREATE_ALERT` 는 아직 고를 수 없다). 쓸 수 있는 항목·비교·범위는 카탈로그가 정한다.
+- 정의(`definition`): `{schema:2,template,direction?,windowMinutes?,filter,path?,where,then}`. `filter`(세는 거래)는 `{op:"ALL",items[]}` 이고 항목은 `{field,cmp?,value?}` 또는 `{op:"ANY",items[]}` 하나까지다. `where`(적중 조건)는 `{op:"ALL"|"ANY",items[]}` 이고 항목은 `{metric,cmp?,value?}` 또는 한 단계 안쪽 그룹이다. `path` 는 CYCLE·RANDOM 의 `{minHops,maxHops,stepRatioMin,stepRatioMax}`, `direction` 은 STRUCTURING·SAME_AMOUNT 의 `IN`/`OUT`, `then` 은 `ATTACH_EVIDENCE`(근거로만 표시) 또는 `CREATE_ALERT`(Alert 생성). `CREATE_ALERT` 는 템플릿의 `alert.allowed` 가 true 일 때만 고를 수 있다(거래 한 건이 대상인 LARGE_TX 는 못 고른다). 쓸 수 있는 항목·비교·범위는 카탈로그가 정한다.
 - 저장은 형식(FORMAT)만 통과하면 된다. 값이 빈 초안도 저장된다(`canSave=true, canRun=false`). 저장 때 키 순서를 고정하고 null 을 뺀 정의의 SHA-256 을 `digest` 로 같이 저장한다.
 - 오류: 형식 실패·이름 길이·필수 값 누락 400 `VALIDATION_FAILED`(`detail` 에 첫 사유), 작성자가 아님 403 `FORBIDDEN_ROLE`, 없는 룰·버전 404, DRAFT 가 아니거나 `revision` 이 다름 409 `INVALID_TRANSITION`.
 - 백테스트: 지금 고를 수 있는 템플릿 열 개(유형 여섯 FAN_OUT, FAN_IN, GATHER_SCATTER, SCATTER_GATHER, CYCLE, RANDOM + 일반 넷 LARGE_TX, STRUCTURING, SAME_AMOUNT, PASS_THROUGH)에 모두 평가기가 있다. 전용 스레드 하나가 접수 순서대로 한 번에 하나씩 돌리고, 쿼리 하나는 120초를 넘으면 끊긴다(`errorCode=TIMEOUT`). 서버가 돌던 중에 꺼지면 `INTERRUPTED` 로 남는다.
@@ -562,7 +562,12 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
 - 목록의 적중 숫자: 끝난 실행, 끝난 분석의 적중만 센다.
   - `hitCount` · `lastHitDate`: 그 룰의 운영 적중(`LIVE`) 수(대상 × 날짜)와 가장 최근 거래 기준일. `shadowHitCount`: 지금 시험 운영(SHADOW·PENDING) 중인 버전이 쌓은 적중 수, 그런 버전이 없으면 null.
   - `linkedAlertCount`: 운영 적중의 근거 거래와 공개된 거래가 하나라도 겹치는 Alert 수(병합돼 사라진 Alert 제외). `normalRate`: 그 가운데 사람이 종결한 것에서 정상 ÷ (정상 + 의심) (%), 종결한 것이 없으면 null. Episode 에 편입된 Alert 는 그 Episode 의 판정을 따른다.
-  - `skippedBusySubjects` · `lastRunFailed`: 가장 최근 일일 실행에서 바쁜 계좌라 평가하지 않은 대상 수와 그 실행이 실패했는지. 실행한 적이 없으면 null. `alertedHitCount` 는 Alert 생성을 제공할 때까지 null 이다.
+  - `skippedBusySubjects` · `lastRunFailed`: 가장 최근 일일 실행에서 바쁜 계좌라 평가하지 않은 대상 수와 그 실행이 실패했는지. 실행한 적이 없으면 null. `alertedHitCount` 는 아직 계산하지 않는다(null).
+- Alert 생성(`then: CREATE_ALERT`): 운영 중(`ACTIVE`)인 룰의 적중 근거 거래가 모델이 고른 거래와 함께 Alert 생성의 **씨앗**이 된다. 룰이 따로 Alert 를 만드는 것이 아니라 씨앗을 더 공급하는 것이고, 묶는 방식은 Alert 생성 설정을 따른다. 다른 씨앗과 이어지지 않는 거래는 Alert 가 되지 않고 근거로만 남는다.
+  - 분석은 ALERTS 단계에서 룰 일일 실행이 끝난 뒤 그 분석이 쓸 룰 씨앗을 자기 run 에 한 번 고정한다(`analysis.runs.rule_seeds`). 이 분석과 그 앞 분석들이 만든 운영 적중(`LIVE`) 가운데 적중 당시 THEN 이 Alert 생성이던 것의 근거 거래다. 시험 운영(`SHADOW`)의 적중과 근거로만 표시하는 룰의 적중은 씨앗이 아니다.
+  - 룰을 중지하거나 새 버전으로 바꿔도 이미 생긴 적중은 씨앗으로 남는다(조사 중인 Alert 가 줄어들지 않게). 같은 날짜를 다시 검사해 적중이 사라지면 그 뒤 분석에서는 씨앗이 아니다.
+  - 근거의 `seeds[]` 에서 룰이 고른 씨앗은 `rules`(룰 버전 번호들)를 갖는다. 모델만 고른 씨앗에는 이 키가 없다. 룰만 고른 씨앗은 모델 점수가 임계값 미만이고(`score < threshold`), 모델이 채점한 적이 없는 거래는 씨앗이 되지 않는다. 씨앗 보강은 모델 씨앗에서만 출발한다.
+  - 한 룰 버전이 고른 거래가 너무 많으면(`app.rules.alert-seed-limit`, 기본 100,000건. 근거 거래가 적은 버전부터 담는다) 그 버전은 그 분석의 씨앗에서 빠지고 `rule_seeds.skippedVersionIds` 에 남는다. 그 적중은 근거로는 계속 보인다.
 
 ### Alert 생성 설정
 

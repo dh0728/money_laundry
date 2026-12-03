@@ -335,6 +335,66 @@ def _promotion_floor(connection, execution):
     return None if low is None or floor is None else float(min(low, floor))
 
 
+def _rule_seeds(connection, execution):
+    """tx_id -> rule version ids of the run's frozen rule seeds; {} when the run has none.
+
+    Spring's AlertInputStep writes analysis.runs.rule_seeds ({seeds: {tx_id: [version_id]}})
+    after the daily rule run: the evidence transactions of LIVE hits whose rule's THEN was
+    "create an Alert". The worker cannot read the rules schema.
+    """
+    row = connection.execute('SELECT rule_seeds FROM analysis.runs WHERE run_id=%s', (execution.run_id,)).fetchone()
+    document = None if row is None else row[0]
+    if document is None:
+        return {}
+    seeds = document.get('seeds') if isinstance(document, dict) else None
+    if not isinstance(seeds, dict) or any(
+            not isinstance(versions, list) or not versions
+            or any(type(version) is not int for version in versions) for versions in seeds.values()):
+        raise ProtocolError('Invalid frozen rule seeds')
+    try:
+        return {int(key): sorted(versions) for key, versions in seeds.items()}
+    except ValueError as error:
+        raise ProtocolError('Invalid frozen rule seeds') from error
+
+
+def _add_rule_seeds(rule_seeds, rule_times, decisions, scores, positive, times, threshold):
+    """Make the run's rule seeds seeds: mark the ones the model chose too, add the others.
+
+    ``rule_times`` holds the rule seeds found in the run's input window and their times; a rule
+    seed outside the window is not in it. A seed a rule chose carries ``rules`` (the rule
+    version ids); a seed only the model chose keeps its shape, so evidence published before
+    rule seeds existed is unchanged. A rule-only seed keeps its model score (below its
+    threshold) and is left out when the model never scored it. Seed promotion ran before this
+    and started from the model's seeds only.
+    Returns (rule seeds that were seeds already, rule-only seeds added, left out unscored).
+    """
+    unknown = [key for key in rule_times if key not in positive and key not in decisions]
+    if unknown and hasattr(scores, 'load'):
+        scores.load(unknown)
+    marked = added = unscored = 0
+    for key, occurred in sorted(rule_times.items()):
+        seed = positive.get(key)
+        if seed is not None:
+            positive[key] = dict(seed, rules=rule_seeds[key])
+            marked += 1
+            continue
+        decision = decisions.get(key)
+        if decision is not None:
+            score, limit = decision[0], float(decision[1])
+        else:
+            document = scores.get(key)
+            if document is None or document.get('p_laundering') is None:
+                unscored += 1
+                continue
+            # Its scoring job's threshold is not held for scores this low; it is below this one too.
+            score, limit = document['p_laundering'], float(threshold)
+        positive[key] = dict(txId=key, occurredAt=occurred.astimezone(timezone.utc).isoformat(),
+                             score=score, threshold=limit, rules=rule_seeds[key])
+        times[key] = occurred
+        added += 1
+    return marked, added, unscored
+
+
 def _promote_seeds(connection, execution, edges, decisions, positive, times):
     """Add the seeds alerts/seed_promotion.py promotes (when the bound binary model defines its values)."""
     low, floor = _promotion_values(connection, execution)
@@ -420,11 +480,14 @@ def save_alerts(connection, execution):
     # Only immutable input is read during computation, without holding row locks.
     # Generator columns are streamed into arrays; no row dictionary is kept.
     edges, positive, times = _EdgeInput(), {}, {}
+    rule_seeds, rule_times = _rule_seeds(connection, execution), {}
     with connection.transaction(), connection.cursor(name='alert_input') as cursor:
         cursor.itersize = 2048
         cursor.execute(INPUT_ROWS, scope.arguments())
         for key, role, occurred, from_bank, from_account, to_bank, to_account, usd in cursor:
             edges.add(key, occurred, from_bank, from_account, to_bank, to_account, usd)
+            if key in rule_seeds:
+                rule_times[key] = occurred
             decision = decisions.get(key)
             if decision is not None and decision[0] >= decision[1]:
                 positive[key] = dict(txId=key, occurredAt=occurred.astimezone(timezone.utc).isoformat(),
@@ -439,6 +502,8 @@ def save_alerts(connection, execution):
     timings['inputRead'] = (perf_counter() - started) * 1000
     promotion_started = perf_counter()
     promoted = _promote_seeds(connection, execution, edges.edges, decisions, positive, times)
+    rule_marked, rule_added, rule_unscored = _add_rule_seeds(rule_seeds, rule_times, decisions, scores,
+                                                             positive, times, threshold)
     context_eligible = {key: float(probability) for key, (probability, _) in decisions.items()
                         if probability >= POLICY.context_score_min}
     del decisions
@@ -495,6 +560,8 @@ def save_alerts(connection, execution):
                  pinnedAlertCount=len(pinned_ids), plannedAlertCount=len(planned),
                  policyDigest=batch.policy_digest, graphCount=len(batch.graphs),
                  unassignedSeedCount=len(batch.unassigned), promotedSeedCount=promoted,
+                 ruleSeedCount=rule_marked + rule_added, ruleOnlySeedCount=rule_added,
+                 unscoredRuleSeedCount=rule_unscored,
                  frozenLegacyCount=sum(1 for group in seed_groups if group[4]),
                  duplicateOwnedSeedCount=duplicates,
                  unassignedReasons=dict(Counter(item.reason for item in batch.unassigned)),

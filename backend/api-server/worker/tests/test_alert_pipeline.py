@@ -316,6 +316,44 @@ class AlertPostgresTests(unittest.TestCase):
         artifact = self.artifact()
         self.assertEqual((artifact['policyVersion'], artifact['frozenLegacyCount']), (POLICY.version, 0))
 
+    # ----- rule seeds frozen on the run (AlertInputStep.freezeRuleSeeds) -----
+    def rule_seeds(self, seeds):
+        """Stand in for Spring's AlertInputStep: freeze {tx_id: [rule version ids]} on the run."""
+        document = dict(seeds={str(key): versions for key, versions in seeds.items()}, skippedVersionIds=[])
+        self.admin.execute('UPDATE analysis.runs SET rule_seeds=%s::jsonb WHERE run_id=%s', (json.dumps(document), self.run))
+        self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+        self.admin.execute('DELETE FROM analysis.alert_plans WHERE run_id=%s', (self.run,))
+
+    def test_rule_seed_joins_the_model_seed_it_is_linked_to(self):
+        model, rule = self.ids[0], self.ids[2]      # e -> a at 22:00 (rule), a -> b at 23:30 (model)
+        # Far below the threshold and below every promotion floor: only a rule can make it a seed.
+        self.admin.execute('UPDATE analysis.scores SET p_laundering=.001 WHERE run_id=%s AND tx_id=%s', (self.run, rule))
+        save_alerts(self.admin, self.execution)
+        self.assertNotIn(rule, [s['txId'] for plan in self.plans() for s in plan['evidence']['seeds']])
+        self.assertEqual(self.artifact()['ruleSeedCount'], 0)
+
+        # A seed outside the input (9999) is ignored; a seed the model chose too is only marked.
+        self.rule_seeds({rule: [7], model: [7, 8], 9999999: [7]})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertEqual(plan['action'], 'NEW')
+        seeds = {s['txId']: s for s in plan['evidence']['seeds']}
+        self.assertEqual(sorted(seeds), sorted((model, rule)))
+        self.assertEqual((seeds[rule]['rules'], seeds[model]['rules']), ([7], [7, 8]))
+        self.assertLess(seeds[rule]['score'], seeds[rule]['threshold'])
+        self.assertEqual({m['txId']: m['role'] for m in plan['evidence']['transactions'] if m['role'] == 'SEED'},
+                         {model: 'SEED', rule: 'SEED'})
+        artifact = self.artifact()
+        self.assertEqual((artifact['ruleSeedCount'], artifact['ruleOnlySeedCount'], artifact['unscoredRuleSeedCount']),
+                         (2, 1, 0))
+
+    def test_seed_only_the_model_chose_keeps_its_shape(self):
+        # Evidence published before rule seeds existed must not change: no 'rules' key appears.
+        self.rule_seeds({})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertTrue(all('rules' not in seed for seed in plan['evidence']['seeds']))
+
     # ----- new-seed scope (alert_new_seed_design_20261022.md §3) -----
     def move(self, key, time):
         self.admin.execute('UPDATE analysis.input_transactions SET occurred_at=%s WHERE run_id=%s AND tx_id=%s',

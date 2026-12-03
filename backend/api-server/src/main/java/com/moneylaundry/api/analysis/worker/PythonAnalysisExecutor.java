@@ -161,19 +161,26 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
     long startedNanos = System.nanoTime();
     Process process = null;
     try {
-      // 적용 중인 Alert 생성 설정을 이 분석에 고정한다. 워커는 고정된 설정으로 Alert 를 만든다. 고정하지 못하면 단계를 다시 시도한다.
-      if (alertInputStep != null
-          && context.stage() == AnalysisStage.ALERTS
-          && context.runId() != null) {
+      // ALERTS 단계에서 워커를 띄우기 전에 워커가 읽을 것을 이 분석에 고정한다. 고정하지 못하면 단계를 다시 시도한다.
+      boolean alerts = context.stage() == AnalysisStage.ALERTS && context.runId() != null;
+      // ① 적용 중인 Alert 생성 설정
+      if (alerts && alertInputStep != null) {
         try {
           alertInputStep.freeze(context.runId());
         } catch (org.springframework.dao.DataAccessException e) {
           throw new AnalysisFailure("DB_UNAVAILABLE", AnalysisFailure.Kind.CONNECTION);
         }
       }
-      // 운영 · 시험 운영 룰의 적중을 Alert 생성 전에 저장한다. 룰이 실패해도 이 단계는 계속한다(RuleRunStep 이 예외를 던지지 않는다).
-      if (ruleRunStep != null && context.stage() == AnalysisStage.ALERTS && context.runId() != null)
-        ruleRunStep.run(context.runId());
+      // ② 운영 · 시험 운영 룰의 적중을 Alert 생성 전에 저장한다. 룰이 실패해도 이 단계는 계속한다(RuleRunStep 이 예외를 던지지 않는다).
+      if (alerts && ruleRunStep != null) ruleRunStep.run(context.runId());
+      // ③ 룰 씨앗: THEN 이 "Alert 생성"인 룰의 운영 적중의 근거 거래. ②가 끝난 뒤의 적중으로 고정한다.
+      if (alerts && alertInputStep != null) {
+        try {
+          alertInputStep.freezeRuleSeeds(context.runId());
+        } catch (org.springframework.dao.DataAccessException e) {
+          throw new AnalysisFailure("DB_UNAVAILABLE", AnalysisFailure.Kind.CONNECTION);
+        }
+      }
       var command =
           new ArrayList<>(
               List.of(
