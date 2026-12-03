@@ -54,6 +54,7 @@ const workspaces = [
   ['/rules/reason', '.workflow-rule-reason'],
   ['/rules/new', '[data-rule-editor] form'],
   ['/rules/backtest', '.workflow-backtest'],
+  ['/rules/alert-settings', '.workflow-alert-settings'],
   reportCards, reportTable,
 ];
 const configurations = [

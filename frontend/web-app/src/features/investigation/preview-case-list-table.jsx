@@ -3,7 +3,7 @@ import { FooterPagination } from '../../components/footer-pagination';
 import { createRoot } from 'react-dom/client';
 import { TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { CaseDataTable, RecordIdCell } from './case-table-components';
-import { CaseActorTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStatusLabel, VerdictTag } from '../../components/semantic-tags';
+import { CaseActorTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStatusLabel, SeedSourceTag, VerdictTag } from '../../components/semantic-tags';
 import { currencyColumn, SortableTableHead, tableCount,
   recordRowProps, useTableSelection, useTableSort } from '../../components/workflow-table';
 import { Box, LineBreak, Text } from '@/components/layout-primitives';
@@ -88,7 +88,7 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined} {...recordRowProps}>
             <RecordIdCell code={code} />
             <TableCell><PatternTag emphasis="solid">{pattern}</PatternTag></TableCell>
-            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} /><ModelScoreTag score={score} /></Box></TableCell>
+            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} /><ModelScoreTag score={score} /><SeedSourceTag origin={row.seedOrigin} /></Box></TableCell>
             <TableCell><CaseActorTag>{caseAssigneeLabel(row)}</CaseActorTag></TableCell>
             <TableCell><ReviewStatusTag status={status} /></TableCell>
             <TableCell>{open ? `${elapsed}일` : '—'}</TableCell>

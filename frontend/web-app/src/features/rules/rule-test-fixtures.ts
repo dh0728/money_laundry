@@ -51,7 +51,7 @@ export const catalogFixture = {
   ],
   "then": [
     {"key": "ATTACH_EVIDENCE", "label": "근거로만 표시", "enabled": true},
-    {"key": "CREATE_ALERT", "label": "Alert 생성", "enabled": false, "note": "아직 제공하지 않는다."},
+    {"key": "CREATE_ALERT", "label": "Alert 생성", "enabled": true, "note": "적중의 근거 거래를 모델이 고른 거래와 함께 Alert 생성의 씨앗으로 쓴다. 묶는 방식은 Alert 생성 설정을 따르고, 다른 씨앗과 이어지지 않는 거래는 근거로만 남는다."},
   ],
   "limits": {
     "whereDepth": 2,

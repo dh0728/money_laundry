@@ -39,3 +39,19 @@ it('연관 후보 필터는 건수 구간으로 고르고, 연관 후보순은 �
   expect(pick([], 'candidates')).toEqual([7, 3, 2, 0]);
   expect(pick(['few', 'some'], 'candidates-asc')).toEqual([2, 3]);
 });
+
+it('씨앗 출처 필터는 룰 일치 · 모델 · 룰 단독으로 고르고, 검토 우선순은 위험 구간 → 씨앗 출처 → 점수로 정렬한다', () => {
+  // 기본 위험 구간: 90점 이상 위험, 70점 이상 주의
+  const sourced = [['a', 95, 'model'], ['b', 91, 'both'], ['c', 89, 'model'], ['d', 71, 'rule'], ['e', 72, 'both']]
+    .map(([name, score, seedOrigin], index) => ({ ...rows[0], code: `A-230916-00000${index}`, name, score, seedOrigin }));
+  const pick = (sources, sort = '') => visibleCaseRows(sourced, { ...query(''), sources, sort }).map(row => row.name);
+  expect(pick([])).toEqual(['a', 'b', 'c', 'd', 'e']);
+  expect(pick(['both'])).toEqual(['b', 'e']);
+  expect(pick(['rule', 'model'])).toEqual(['a', 'c', 'd']);
+  // 같은 위험 구간에서는 점수가 낮아도 룰 일치가 먼저다
+  expect(pick([], 'priority')).toEqual(['b', 'a', 'e', 'c', 'd']);
+  expect(pick([], 'priority-asc')).toEqual(['d', 'c', 'e', 'a', 'b']);
+  expect(pick(['model'], 'priority')).toEqual(['a', 'c']);
+  // 씨앗 출처 조건이 없는 예전 조회 조건도 그대로 읽는다
+  expect(visibleCaseRows(sourced, query('')).map(row => row.name)).toEqual(['a', 'b', 'c', 'd', 'e']);
+});
