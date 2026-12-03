@@ -5,6 +5,7 @@ import type { Backtest, BacktestHead, RuleCatalog, RuleCheck, RuleDetail, RuleLi
 // (분산 송금 감시의 작성 중 v2 만 수취 계좌 6 → 4). 사람 이름은 샘플 모드의 로그인 이름으로 바꿨다.
 // 손으로 고치지 않는다. 서버 응답 모양이 바뀌면 같은 순서로 다시 떠서 통째로 바꾼다
 // (뜬 순서는 프로젝트 문서 '룰엔진-샘플모드-구현노트' 에 있다).
+// 예외 하나: catalog.then 의 CREATE_ALERT 줄은 서버 카탈로그가 Alert 생성을 연 것(2026-12-03)에 맞춰 그 줄만 손으로 맞췄다.
 
 export type RuleSampleViewer = 'staff' | 'staff2' | 'admin'
 export type RuleSampleData = {
@@ -28,7 +29,7 @@ export const ruleSampleData = {
     "windows": [60, 360, 1440, 4320, 10080, 20160, 43200],
     "comparators": ["GTE", "GT", "LTE", "LT", "EQ"],
     "directions": [{"key": "OUT", "label": "출금"}, {"key": "IN", "label": "입금"}],
-    "then": [{"key": "ATTACH_EVIDENCE", "label": "근거로만 표시", "enabled": true}, {"key": "CREATE_ALERT", "label": "Alert 생성", "enabled": false, "note": "아직 제공하지 않는다."}],
+    "then": [{"key": "ATTACH_EVIDENCE", "label": "근거로만 표시", "enabled": true}, {"key": "CREATE_ALERT", "label": "Alert 생성", "enabled": true, "note": "적중의 근거 거래를 모델이 고른 거래와 함께 Alert 생성의 씨앗으로 쓴다. 묶는 방식은 Alert 생성 설정을 따르고, 다른 씨앗과 이어지지 않는 거래는 근거로만 남는다."}],
     "limits": {"whereDepth": 2, "whereConditions": 10, "filterConditions": 10, "nameLength": 80},
     "backtestTemplates": ["CYCLE", "FAN_IN", "FAN_OUT", "GATHER_SCATTER", "LARGE_TX", "PASS_THROUGH", "RANDOM", "SAME_AMOUNT", "SCATTER_GATHER", "STRUCTURING"],
   },

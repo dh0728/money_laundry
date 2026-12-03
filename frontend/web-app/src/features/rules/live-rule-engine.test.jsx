@@ -95,9 +95,10 @@ it('첫 템플릿의 기본값을 IF → THEN 블록에 채우고 문장과 체�
   expect(screen.queryByText(/기본값 성능|정밀도|재현율|HI-Medium/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Oracle/)).not.toBeInTheDocument();
   expect(screen.getByText('템플릿 4개에서 고르면 기본값이 채워집니다.')).toBeInTheDocument();
-  // Alert 생성은 4단계 전까지 고를 수 없다
+  // 기본은 근거로만 표시이고, Alert 생성은 템플릿이 허용하면 고를 수 있다
+  expect(block.getByText('룰에 적중한 거래가 기존 Alert에 포함되면 그 Alert에 근거로 붙입니다.')).toBeInTheDocument();
   fireEvent.keyDown(block.getByRole('combobox', { name: '적중했을 때' }), { key: 'ArrowDown' });
-  expect(await screen.findByRole('option', { name: 'Alert 생성 (준비 중)' })).toHaveAttribute('aria-disabled', 'true');
+  expect(await screen.findByRole('option', { name: 'Alert 생성' })).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
 
   const checklist = within(screen.getByRole('region', { name: '검토 체크리스트' }));
@@ -124,6 +125,35 @@ it.each([
   }
   await waitFor(() => expect(summaryLines().map(line => line.textContent)).toEqual([sentence]), { timeout: 3000 });
   expect(highlighted(summaryLines()[0])).toEqual(emphasis);
+});
+
+it('Alert 생성을 고르면 씨앗으로 쓴다는 설명을 보이고, 허용하지 않는 템플릿에서는 고르지 못한다', async () => {
+  await builder();
+  const block = () => within(screen.getByRole('group', { name: '조건 블록' }));
+  fireEvent.keyDown(block().getByRole('combobox', { name: '적중했을 때' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alert 생성' }));
+  expect(await block().findByText(/Alert 생성의 씨앗으로 씁니다/)).toBeInTheDocument();
+  await waitFor(() => expect(lastChecked().definition.then).toBe('CREATE_ALERT'), { timeout: 3000 });
+
+  // 단건 고액거래는 Alert 생성을 허용하지 않는다(카탈로그의 alert.allowed 가 false). 서버 검증과 같은 규칙이다.
+  fireEvent.click(part('템플릿 고르기').getByRole('button', { name: /단건 고액거래/ }));
+  await waitFor(() => expect(lastChecked()).toMatchObject({ template: 'LARGE_TX', definition: { then: 'ATTACH_EVIDENCE' } }), { timeout: 3000 });
+  fireEvent.keyDown(block().getByRole('combobox', { name: '적중했을 때' }), { key: 'ArrowDown' });
+  expect(await screen.findByRole('option', { name: 'Alert 생성 (이 템플릿은 고를 수 없음)' })).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+});
+
+it('목록과 상세는 THEN 이 Alert 생성인 룰 · 버전에 표시를 붙인다', async () => {
+  const seeding = structuredClone(draftRuleFixture);
+  seeding.working.definition.then = 'CREATE_ALERT';
+  vi.mocked(fetchRules).mockResolvedValue({ ...rulesFixture,
+    content: rulesFixture.content.map(rule => (rule.ruleId === 4 ? { ...rule, then: 'CREATE_ALERT' } : rule)) });
+  vi.mocked(fetchRule).mockImplementation(ruleId => Promise.resolve(ruleId === 4 ? seeding : activeRuleFixture));
+  render(<LiveRuleList initialRule="RULE-004" actionsHost={footer} />);
+  await waitFor(() => expect(part('룰 상세').getByText('Alert 생성')).toBeInTheDocument());
+  expect(within(screen.getByRole('button', { name: /RULE-004/ }).closest('tr')).getByText('Alert 생성')).toBeInTheDocument();
+  // 근거로만 표시(기본)인 룰에는 붙이지 않는다
+  expect(within(screen.getByRole('button', { name: /RULE-002/ }).closest('tr')).queryByText('Alert 생성')).not.toBeInTheDocument();
 });
 
 it('이후 제공 템플릿은 고를 수 없고, 다른 템플릿을 눌렀다 돌아와도 고치던 값이 남는다', async () => {
