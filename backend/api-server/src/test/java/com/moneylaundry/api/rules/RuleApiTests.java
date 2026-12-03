@@ -146,7 +146,7 @@ class RuleApiTests {
         .andExpect(jsonPath("$.metrics.RETAIN_RATIO").doesNotExist())
         .andExpect(jsonPath("$.windows.length()").value(7))
         .andExpect(jsonPath("$.then[1].key").value("CREATE_ALERT"))
-        .andExpect(jsonPath("$.then[1].enabled").value(false));
+        .andExpect(jsonPath("$.then[1].enabled").value(true));
   }
 
   @Test
@@ -158,11 +158,12 @@ class RuleApiTests {
     send(post("/api/v1/rules"), body("name", "휴면", "template", "DORMANT_ACTIVATION"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
-    var alerting = catalog.defaults("FAN_OUT");
+    // 거래 한 건이 대상인 템플릿은 Alert 생성을 고를 수 없다
+    var alerting = catalog.defaults("LARGE_TX");
     alerting.put("then", "CREATE_ALERT");
     send(
             post("/api/v1/rules"),
-            body("name", "Alert 생성", "template", "FAN_OUT", "definition", alerting))
+            body("name", "Alert 생성", "template", "LARGE_TX", "definition", alerting))
         .andExpect(status().isBadRequest());
     assertThat(jdbc.queryForObject("select count(*) from rules.rules", Long.class)).isZero();
 

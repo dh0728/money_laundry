@@ -30,7 +30,7 @@ class FlywayMigrationTests {
             jdbc.queryForList(
                 "select version from flyway_schema_history where success and version is not null order by installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3");
+        .containsExactly("1", "2", "3", "4", "5", "6");
     assertThat(
             jdbc.queryForList(
                 "select role||'='||count(*) from core.users group by role", String.class))
@@ -55,6 +55,29 @@ class FlywayMigrationTests {
                 String.class))
         .containsExactly(
             "review.case_notifications", "review.notifications", "rules.notifications");
+    // V4: Alert 생성 설정. 처음부터 기본값 한 줄이 적용 중이다.
+    assertThat(
+            jdbc.queryForList(
+                "select method||'/'||policy_version||'/'||status from rules.alert_settings",
+                String.class))
+        .containsExactly("ALGORITHM/block-pin-3/ACTIVE");
+    // V5: 분석 run 에 Alert 생성 설정을 고정하는 열
+    assertThat(
+            jdbc.queryForList(
+                "select column_name::text from information_schema.columns where table_schema='analysis' and table_name='runs' and column_name like 'alert_%' order by 1",
+                String.class))
+        .containsExactly("alert_policy", "alert_setting_id");
+    // V6: 분석 run 에 룰 씨앗을 고정하는 열, 룰 씨앗 뷰에 더한 두 열
+    assertThat(
+            jdbc.queryForList(
+                "select column_name::text from information_schema.columns where table_schema='rules' and table_name='alert_seeds' order by ordinal_position",
+                String.class))
+        .containsExactly("run_id", "tx_id", "version_id", "hit_date", "input_seq");
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from information_schema.columns where table_schema='analysis' and table_name='runs' and column_name='rule_seeds'",
+                Integer.class))
+        .isEqualTo(1);
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema='public'",

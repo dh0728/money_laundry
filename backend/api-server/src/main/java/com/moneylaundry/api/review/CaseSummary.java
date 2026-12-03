@@ -44,12 +44,39 @@ public final class CaseSummary {
     return n == null ? BigDecimal.ZERO : new BigDecimal(n.toString());
   }
 
+  /**
+   * 씨앗을 누가 골랐는가. 근거의 seeds[] 한 줄로 정한다.
+   *
+   * <ul>
+   *   <li>BOTH: 모델(또는 씨앗 보강)과 룰이 같이 골랐다. rules 가 있고 ruleOnly 가 아니다
+   *   <li>RULE: 룰만 골랐다. rules 가 있고 ruleOnly 다
+   *   <li>MODEL: 모델만 골랐다(점수 ≥ 임계값). 룰 씨앗이 생기기 전의 근거도 여기다
+   *   <li>PROMOTED: 씨앗 보강으로 올렸다(점수 &lt; 임계값이고 룰이 고르지 않았다)
+   * </ul>
+   */
+  static String seedSource(Map<String, Object> seed, double threshold) {
+    if (seed.get("rules") instanceof List<?> rules && !rules.isEmpty())
+      return Boolean.TRUE.equals(seed.get("ruleOnly")) ? "RULE" : "BOTH";
+    double limit = seed.get("threshold") instanceof Number n ? n.doubleValue() : threshold;
+    return seed.get("score") instanceof Number score && score.doubleValue() < limit
+        ? "PROMOTED"
+        : "MODEL";
+  }
+
+  /** 근거의 거래마다 의심 여부(isSuspicious)를 붙이고, 씨앗 거래에는 누가 골랐는지(seedSource)를 붙인다. */
   static void annotateSuspicion(Map<String, Object> evidence, double threshold) {
     var thresholds = new HashMap<Long, Double>();
-    for (var seed : ReviewJson.rows(evidence.get("seeds")))
+    var sources = new HashMap<Long, String>();
+    for (var seed : ReviewJson.rows(evidence.get("seeds"))) {
       if (seed.get("threshold") instanceof Number n)
         thresholds.put(ReviewJson.number(seed.get("txId")), n.doubleValue());
+      sources.put(ReviewJson.number(seed.get("txId")), seedSource(seed, threshold));
+    }
     for (var transaction : ReviewJson.rows(evidence.get("transactions"))) {
+      if ("SEED".equals(transaction.get("role")))
+        transaction.put(
+            "seedSource",
+            sources.getOrDefault(ReviewJson.number(transaction.get("txId")), "MODEL"));
       var scores = transaction.get("scores");
       transaction.put(
           "isSuspicious",
@@ -76,6 +103,8 @@ public final class CaseSummary {
     BigDecimal totalAmountUsd = BigDecimal.ZERO;
     boolean usdComplete = true;
     int seeds = 0;
+    // 씨앗을 누가 골랐는가: 모델과 룰 둘 다 / 모델만(씨앗 보강 포함) / 룰만
+    int bothSeeds = 0, modelSeeds = 0, ruleSeeds = 0;
     double risk = 0;
     int typedSeeds = 0;
     int[] seedTops = new int[7];
@@ -95,6 +124,11 @@ public final class CaseSummary {
       var scores = t.get("scores") == null ? null : ReviewJson.object(t.get("scores"));
       if ("SEED".equals(t.get("role"))) {
         seeds++;
+        switch (String.valueOf(t.get("seedSource"))) {
+          case "BOTH" -> bothSeeds++;
+          case "RULE" -> ruleSeeds++;
+          default -> modelSeeds++; // MODEL · PROMOTED, 그리고 출처를 붙이지 않은 거래
+        }
         if (scores != null) {
           risk = Math.max(risk, score(scores, "p_laundering"));
           int top = seedType(scores);
@@ -154,6 +188,11 @@ public final class CaseSummary {
         "subjectCount",
         unique.values().stream().filter(m -> "SUBJECT".equals(m.get("reviewRole"))).count());
     out.put("seedCount", seeds);
+    var seedSources = new LinkedHashMap<String, Object>();
+    seedSources.put("both", bothSeeds);
+    seedSources.put("model", modelSeeds);
+    seedSources.put("rule", ruleSeeds);
+    out.put("seedSources", seedSources);
     out.put("riskScore", risk);
     out.put(
         "primaryType",

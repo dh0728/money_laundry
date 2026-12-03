@@ -10,6 +10,7 @@ import com.moneylaundry.api.analysis.AnalysisScheduler;
 import com.moneylaundry.api.common.BusinessTime;
 import com.moneylaundry.api.review.NotificationService;
 import com.moneylaundry.api.rules.catalog.RuleCatalog;
+import com.moneylaundry.api.rules.engine.AlertInputStep;
 import com.moneylaundry.api.rules.engine.RuleEvaluator;
 import com.moneylaundry.api.rules.engine.RuleRunStep;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +48,7 @@ class RuleOperationTests {
   @Autowired RuleHitQuery hitQuery;
   @Autowired RuleEvaluator evaluator;
   @Autowired RuleRunStep step;
+  @Autowired AlertInputStep inputStep;
   @Autowired NotificationService notifications;
   @MockitoBean AnalysisScheduler scheduler;
   MockHttpSession session;
@@ -525,6 +527,87 @@ class RuleOperationTests {
     for (var row : rows(notifications.list(user, null, null, null, 0, 100).get("content")))
       out.add(row.get("kind") + " " + row.get("description"));
     return out;
+  }
+
+  // ---- 룰 씨앗 ----
+
+  /** 그 분석에 고정된 룰 씨앗을 "거래:룰 버전,룰 버전" 으로. 고정하지 않았으면 비어 있다. */
+  List<String> ruleSeeds(UUID run) {
+    return jdbc.queryForList(
+        """
+        select s.key||':'||(
+          select string_agg(v,',' order by v::bigint) from jsonb_array_elements_text(s.value) v)
+        from analysis.runs r, jsonb_each(r.rule_seeds->'seeds') s
+        where r.run_id=? order by s.key::bigint
+        """,
+        String.class,
+        run);
+  }
+
+  List<String> seedsOf(long version, List<Long> txIds) {
+    return txIds.stream().sorted().map(tx -> tx + ":" + version).toList();
+  }
+
+  @Test
+  void alert_creating_rules_give_their_hit_transactions_to_the_analysis_as_seeds() {
+    pay(account(), account(), "2023-09-01 09:00+09", 2000); // 원장 첫날. 첫 7일은 이력으로만 쓴다
+    long six = account();
+    List<Long> sixTx = fanOut(six, 6, "2023-09-09", 2000);
+    long five = account();
+    List<Long> fiveTx = new ArrayList<>(fanOut(five, 5, "2023-09-09", 2000));
+    long alerting = version("Alert 생성 6개", 6, "ACTIVE", 10L);
+    version("근거로만 5개", 5, "ACTIVE", 10L);
+    long trial = version("시험 운영 Alert 생성 5개", 5, "SHADOW", 10L);
+    jdbc.update(
+        """
+        update rules.rule_versions set definition=jsonb_set(definition,'{then}','"CREATE_ALERT"')
+        where version_id in (?,?)
+        """,
+        alerting,
+        trial);
+
+    UUID first = analysis(12, "ACTIVE", "2023-09-09");
+    assertThat(ruleSeeds(first)).isEmpty();
+    step.run(first);
+    inputStep.freezeRuleSeeds(first);
+    // 운영 중이고 THEN 이 Alert 생성인 룰의 적중만 씨앗이다. 근거로만 표시하는 룰과 시험 운영 룰이 고른 five 의 거래는 아니다.
+    assertThat(ruleSeeds(first)).containsExactlyElementsOf(seedsOf(alerting, sixTx));
+    assertThat(
+            jdbc.queryForObject(
+                "select rule_seeds->>'skippedVersionIds' from analysis.runs where run_id=?",
+                String.class,
+                first))
+        .isEqualTo("[]");
+
+    // 다음 날 five 가 한 건을 더 보내 여섯 개가 된다. 앞 분석이 만든 적중도 이 분석의 씨앗이다.
+    fiveTx.add(pay(five, account(), "2023-09-11 10:00+09", 2000));
+    UUID second = analysis(13, "ACTIVE", "2023-09-11");
+    step.run(second);
+    inputStep.freezeRuleSeeds(second);
+    var both = new ArrayList<>(sixTx);
+    both.addAll(fiveTx);
+    assertThat(ruleSeeds(second)).containsExactlyElementsOf(seedsOf(alerting, both));
+    // 먼저 고정한 분석은 단계가 다시 돌아도 그대로다
+    inputStep.freezeRuleSeeds(first);
+    assertThat(ruleSeeds(first)).containsExactlyElementsOf(seedsOf(alerting, sixTx));
+
+    // 룰을 중지해도 이미 생긴 적중은 씨앗으로 남는다
+    jdbc.update("update rules.rule_versions set status='PAUSED' where version_id=?", alerting);
+    UUID third = analysis(14, "ACTIVE", "2023-09-12");
+    step.run(third);
+    inputStep.freezeRuleSeeds(third);
+    assertThat(ruleSeeds(third)).containsExactlyElementsOf(seedsOf(alerting, both));
+
+    // 한 룰이 고른 거래가 상한을 넘으면 그 버전은 이번 분석의 씨앗에서 빠지고 따로 남는다
+    UUID fourth = analysis(15, "ACTIVE", "2023-09-13");
+    new AlertInputStep(jdbc, 11).freezeRuleSeeds(fourth);
+    assertThat(ruleSeeds(fourth)).isEmpty();
+    assertThat(
+            jdbc.queryForObject(
+                "select rule_seeds->>'skippedVersionIds' from analysis.runs where run_id=?",
+                String.class,
+                fourth))
+        .isEqualTo("[" + alerting + "]");
   }
 
   // ---- 사건의 룰 적중 ----
