@@ -340,6 +340,8 @@ class AlertPostgresTests(unittest.TestCase):
         seeds = {s['txId']: s for s in plan['evidence']['seeds']}
         self.assertEqual(sorted(seeds), sorted((model, rule)))
         self.assertEqual((seeds[rule]['rules'], seeds[model]['rules']), ([7], [7, 8]))
+        # Only the seed no model step chose is marked rule-only.
+        self.assertEqual((seeds[rule].get('ruleOnly'), seeds[model].get('ruleOnly')), (True, None))
         self.assertLess(seeds[rule]['score'], seeds[rule]['threshold'])
         self.assertEqual({m['txId']: m['role'] for m in plan['evidence']['transactions'] if m['role'] == 'SEED'},
                          {model: 'SEED', rule: 'SEED'})

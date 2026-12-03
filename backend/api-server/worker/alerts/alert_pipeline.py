@@ -363,9 +363,10 @@ def _add_rule_seeds(rule_seeds, rule_times, decisions, scores, positive, times, 
     ``rule_times`` holds the rule seeds found in the run's input window and their times; a rule
     seed outside the window is not in it. A seed a rule chose carries ``rules`` (the rule
     version ids); a seed only the model chose keeps its shape, so evidence published before
-    rule seeds existed is unchanged. A rule-only seed keeps its model score (below its
-    threshold) and is left out when the model never scored it. Seed promotion ran before this
-    and started from the model's seeds only.
+    rule seeds existed is unchanged. A rule-only seed also carries ``ruleOnly`` (a promoted
+    seed scores below its threshold as well, so the score cannot tell the two apart), keeps
+    its model score and is left out when the model never scored it. Seed promotion ran
+    before this and started from the model's seeds only.
     Returns (rule seeds that were seeds already, rule-only seeds added, left out unscored).
     """
     unknown = [key for key in rule_times if key not in positive and key not in decisions]
@@ -389,7 +390,7 @@ def _add_rule_seeds(rule_seeds, rule_times, decisions, scores, positive, times, 
             # Its scoring job's threshold is not held for scores this low; it is below this one too.
             score, limit = document['p_laundering'], float(threshold)
         positive[key] = dict(txId=key, occurredAt=occurred.astimezone(timezone.utc).isoformat(),
-                             score=score, threshold=limit, rules=rule_seeds[key])
+                             score=score, threshold=limit, rules=rule_seeds[key], ruleOnly=True)
         times[key] = occurred
         added += 1
     return marked, added, unscored
