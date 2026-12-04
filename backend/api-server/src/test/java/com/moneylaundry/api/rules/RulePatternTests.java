@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.*;
 import com.moneylaundry.api.TestcontainersConfiguration;
 import com.moneylaundry.api.analysis.AnalysisScheduler;
 import com.moneylaundry.api.rules.catalog.RuleCatalog;
+import com.moneylaundry.api.rules.engine.RuleCompiler;
 import com.moneylaundry.api.rules.engine.RuleEvaluator;
 import com.moneylaundry.api.rules.engine.RuleRunStep;
 import java.util.*;
@@ -286,6 +287,81 @@ class RulePatternTests {
         }
     // 적중이 하나도 없는 원장이면 비교가 의미 없다
     assertThat(cases[0]).isGreaterThan(15);
+  }
+
+  /**
+   * 고치기 전의 길 만들기: 세는 거래(rule_ftx)를 전부 따라가 닫힌 길과 닫히지 않은 길을 모두 담는다. 검사 날짜는 2023-09-01 ~ 2023-09-30,
+   * 금액 비는 0.8 ~ 1.25 다. %1$d 는 기간(분), %2$d 는 따라가는 최대 거래 수다.
+   */
+  static final String WALK_EVERY_TRANSACTION =
+      """
+      create temp table rule_walk on commit drop as
+      with recursive params as (
+        select make_interval(mins => %1$d) as span, '2023-09-01'::date as date_from, '2023-09-30'::date as date_to,
+               0.8::float8 as ratio_min, 1.25::float8 as ratio_max, %2$d::int as max_hops
+      ), walk as (
+        select f.to_account_id as subject, f.at, f.business_date,
+               f.from_account_id as node, f.at as window_from, f.amount_usd::float8 as first_usd,
+               1 as hops, array[f.tx_id] as tx_ids,
+               array[f.to_account_id, f.from_account_id] as seen, false as closed
+        from rule_ftx f, params p
+        where f.clean and f.business_date between p.date_from and p.date_to
+        union all
+        select k.subject, k.at, k.business_date,
+               w.from_account_id, w.at, w.amount_usd::float8,
+               k.hops + 1, w.tx_id || k.tx_ids, k.seen || w.from_account_id,
+               w.from_account_id = k.subject
+        from walk k cross join params p
+        join rule_ftx w on w.to_account_id = k.node and w.clean
+         and w.at <= k.window_from and w.at > k.at - p.span
+         and k.first_usd between w.amount_usd::float8 * p.ratio_min and w.amount_usd::float8 * p.ratio_max
+        where not k.closed and k.hops < p.max_hops
+          and (w.from_account_id = k.subject or w.from_account_id <> all(k.seen))
+      )
+      select subject, at, business_date, window_from, hops, tx_ids, closed from walk where hops >= 2
+      """;
+
+  @Test
+  void cycle_matches_walking_every_transaction() {
+    // 순환은 돌아올 길이 있는 계좌들 사이의 거래만 따라가 찾는다. 세는 거래를 전부 따라가 닫힌 길을 고른 것과 같아야 한다.
+    var random = new Random(3);
+    var accounts = new ArrayList<Long>();
+    for (int i = 0; i < 80; i++) accounts.add(account());
+    var amounts =
+        List.of(800, 900, 1000, 1125, 1250); // 800 과 1000, 1000 과 1250 은 금액 비의 경계(0.8, 1.25)에 걸린다
+    for (int i = 0; i < 350; i++) {
+      long from = accounts.get(random.nextInt(80));
+      long to = accounts.get(random.nextInt(80));
+      String at = "2023-09-%02d %02d:00+09".formatted(8 + random.nextInt(6), random.nextInt(24));
+      pay(from, to, at, amounts.get(random.nextInt(5)));
+    }
+    var definition = catalog.defaults("CYCLE"); // 세는 거래 조건 없음, 7일, 순환 거래 수 ≥ 3, 금액 비 0.8 ~ 1.25
+    part(definition, "path").put("maxHops", 6);
+    // 72시간 안 같은 방향 거래가 8건을 넘으면 바쁜 계좌다. 바쁜 계좌가 낀 거래가 빠진 채로도 같아야 한다
+    var engine = new RuleEvaluator(jdbc, 8, 4320);
+    var cases = new int[] {0};
+    for (int window : List.of(1440, 10080))
+      for (int minHops : List.of(2, 3, 4)) {
+        definition.put("windowMinutes", window);
+        part(definition, "path").put("minHops", minHops);
+        tx.executeWithoutResult(
+            s -> {
+              engine.begin();
+              engine.busy(null);
+              engine.filtered(definition, "2023-09-01", "2023-09-30");
+              jdbc.update(WALK_EVERY_TRANSACTION.formatted(window, 6));
+              var evaluate = RuleCompiler.evaluate(definition, "2023-09-01", "2023-09-30");
+              jdbc.update(evaluate.text(), evaluate.args().toArray());
+              var expected = resultRows();
+              engine.run(definition, "2023-09-01", "2023-09-30");
+              assertThat(resultRows())
+                  .as("기간 %d분 / 순환 거래 수 %d건 이상", window, minHops)
+                  .isEqualTo(expected);
+              if (!expected.isEmpty()) cases[0]++;
+            });
+      }
+    // 순환이 하나도 없는 원장이면 비교가 의미 없다
+    assertThat(cases[0]).isGreaterThan(3);
   }
 
   @Test

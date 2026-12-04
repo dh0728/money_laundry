@@ -85,6 +85,14 @@ public final class RuleCompiler {
     return template instanceof String key && PATH.contains(key);
   }
 
+  /**
+   * 순환을 찾는 템플릿인가. 순환은 돌아올 길이 있는 계좌들 사이의 거래로만 이뤄지므로, 길을 만들기 전에 그런 거래만 rule_core 에 추려 둔다({@link
+   * #PEEL} · {@link #CORE}). 돌아오지 않는 길을 찾는 RANDOM 에는 쓸 수 없다.
+   */
+  public static boolean cycle(Object template) {
+    return "CYCLE".equals(template);
+  }
+
   /** 2홉형 템플릿인가. 2홉형은 이을 거래를 임시 표 rule_leg 에 먼저 만들고 {@link #evaluate} 가 그것을 읽는다. */
   public static boolean twoHop(Object template) {
     return template instanceof String key && TWO_HOP.contains(key);
@@ -502,7 +510,7 @@ public final class RuleCompiler {
 
   /**
    * 2홉형의 준비 ①: 세는 거래에서 서로 다른 (보낸 계좌 → 받는 계좌)만 남긴 표 rule_edge. 바쁜 계좌가 낀 거래는 뺀다. 세는 거래가 같으면 값을 바꿔 다시
-   * 돌릴 때 그대로 쓴다.
+   * 돌릴 때 그대로 쓴다. CYCLE 도 이 표에서 시작해 {@link #PEEL} 로 줄인다.
    */
   public static final String EDGES =
       """
@@ -588,6 +596,72 @@ public final class RuleCompiler {
   }
 
   /**
+   * CYCLE 의 준비 ①: rule_edge 에서 순환에 들 수 없는 거래 쌍을 한 겹 걷어낸다. 순환 위의 계좌는 순환 안에서 받기도 하고 보내기도 하므로, 보낸 계좌로
+   * 들어오는 쌍이 없거나 받는 계좌에서 나가는 쌍이 없는 쌍은 순환에 들 수 없다. 걷어내면 그 옆의 쌍이 다시 같은 처지가 되므로 지운 줄이 0 이 될 때까지 되풀이한다
+   * (실제 원장에서 23번, 쌍의 86% 가 빠졌다). 남는 것은 순환 위의 쌍을 모두 포함한다. 시각과 금액은 보지 않으므로 순환이 아닌 쌍도 남지만, 그것은 길을 만들 때
+   * 걸러진다.
+   */
+  public static final String PEEL =
+      """
+      delete from rule_edge e
+      where not exists (select 1 from rule_edge i where i.dest = e.source)
+         or not exists (select 1 from rule_edge o where o.source = e.dest)
+      """;
+
+  /** CYCLE 의 준비 ②: 걷어내고 남은 쌍의 거래만 rule_core 에 담는다. 금액은 길을 만들 때 쓰는 실수(float8)로 바꿔 둔다. */
+  public static final String CORE =
+      """
+      create temp table rule_core on commit drop as
+      select f.tx_id, f.at, f.business_date, f.from_account_id, f.to_account_id, f.amount_usd::float8 as usd
+      from rule_ftx f join rule_edge e on e.source = f.from_account_id and e.dest = f.to_account_id
+      where f.clean
+      """;
+
+  /** 길을 한 단계 이을 때 "이 계좌로 들어온, 금액이 이 범위인, 이 시각 사이의 거래"를 찾는 인덱스. */
+  public static final String CORE_INDEX = "create index on rule_core(to_account_id, usd, at)";
+
+  // CYCLE 의 길. 규칙은 walks() 의 것과 같고 읽는 표와 찾는 방법만 다르다.
+  // - rule_core(순환에 들 수 있는 거래)만 읽고, 닫힌 길만 남긴다.
+  // - 이을 거래를 찾는 범위(시각 하한 at_lo, 금액 하한 · 상한 usd_lo · usd_hi)를 길의 각 줄에 미리 계산해 싣는다. 잇는 조건이 길(k)의 값만
+  //   쓰게 해야 PostgreSQL 이 그 범위를 인덱스 조건으로 쓴다. params 의 값이 섞이면 그 계좌로 들어온 거래를 전부 읽은 뒤에 거른다(실제 원장에서
+  //   7천만 줄을 읽어 85초, 범위로 찾으면 24초).
+  // - 금액 범위는 0.1% 넉넉하게 잡은 것이고 판정은 walks() 와 같은 식(k.first_usd between …)이 한다. 그래서 경계값에서도 결과가 같다.
+  private static final String CYCLE_WALKS =
+      """
+      create temp table rule_walk on commit drop as
+      with recursive params as (
+        select make_interval(mins => ?) as span, ?::date as date_from, ?::date as date_to,
+               ?::float8 as ratio_min, ?::float8 as ratio_max, ?::int as max_hops
+      ), walk as (
+        select f.to_account_id as subject, f.at, f.business_date,
+               f.from_account_id as node, f.at as window_from, f.usd as first_usd,
+               1 as hops, array[f.tx_id] as tx_ids,
+               array[f.to_account_id, f.from_account_id] as seen, false as closed,
+               f.at - p.span as at_lo,
+               coalesce(f.usd / nullif(p.ratio_max, 0) * 0.999, 0) as usd_lo,
+               coalesce(f.usd / nullif(p.ratio_min, 0) * 1.001, 'Infinity'::float8) as usd_hi
+        from rule_core f, params p
+        where f.business_date between p.date_from and p.date_to%s
+        union all
+        select k.subject, k.at, k.business_date,
+               w.from_account_id, w.at, w.usd,
+               k.hops + 1, w.tx_id || k.tx_ids, k.seen || w.from_account_id,
+               w.from_account_id = k.subject,
+               k.at_lo,
+               coalesce(w.usd / nullif(p.ratio_max, 0) * 0.999, 0),
+               coalesce(w.usd / nullif(p.ratio_min, 0) * 1.001, 'Infinity'::float8)
+        from walk k cross join params p
+        join rule_core w on w.to_account_id = k.node
+         and w.usd >= k.usd_lo and w.usd <= k.usd_hi
+         and w.at <= k.window_from and w.at > k.at_lo
+         and k.first_usd between w.usd * p.ratio_min and w.usd * p.ratio_max
+        where not k.closed and k.hops < p.max_hops
+          and (w.from_account_id = k.subject or w.from_account_id <> all(k.seen))
+      )
+      select subject, at, business_date, window_from, hops, tx_ids, closed from walk where hops >= 2 and closed
+      """;
+
+  /**
    * 경로형(CYCLE, RANDOM)의 길을 임시 표 rule_walk 에 만든다. 검사 시점은 길의 마지막 거래이고, 거기서 돈이 온 쪽으로 한 단계씩 거꾸로 따라간다.
    *
    * <ul>
@@ -596,6 +670,9 @@ public final class RuleCompiler {
    *   <li>같은 계좌를 두 번 지나지 않는다. 마지막 거래의 수취 계좌로 돌아오면 순환이고(closed) 거기서 멈춘다
    *   <li>거래 수는 maxHops 까지다. 표에는 거래 2건 이상인 길을 전부 담는다(대상 = 마지막 거래의 수취 계좌)
    * </ul>
+   *
+   * <p>CYCLE 은 닫힌 길만 쓰므로 rule_core({@link #CORE})에서 닫힌 길만 만든다. 그 표가 먼저 있어야 한다. 찾는 길은 rule_ftx 에서 전부
+   * 만든 뒤 닫힌 것만 고른 것과 같다.
    *
    * <p>앞의 ? 순서: 기간(분), 검사 시작일, 검사 끝일, 금액 비 하한, 금액 비 상한, maxHops. 금액 비는 실험과 같이 실수(float8)로 계산한다.
    */
@@ -612,6 +689,8 @@ public final class RuleCompiler {
                 pathValue(definition, "stepRatioMin").doubleValue(),
                 pathValue(definition, "stepRatioMax").doubleValue(),
                 pathValue(definition, "maxHops").intValue()));
+    if (cycle(definition.get("template")))
+      return new Sql(CYCLE_WALKS.formatted(listedDays ? LISTED_DAYS : ""), args);
     return new Sql(
         """
         create temp table rule_walk on commit drop as

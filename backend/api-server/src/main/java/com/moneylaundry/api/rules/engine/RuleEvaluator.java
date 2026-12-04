@@ -15,9 +15,9 @@ import org.springframework.stereotype.Component;
  * 룰을 원장에 돌린다. 계산은 PostgreSQL 이 하고 여기서는 순서만 잡는다.
  *
  * <p>임시 표를 쓴다. rule_busy(바쁜 계좌), rule_busy_side(바쁜 계좌 후보), rule_ftx(세는 거래를 통과한 거래),
- * rule_result(적중), 경로형은 rule_walk(길)도, 2홉형은 rule_edge · rule_hop · rule_leg(이을 거래)도. 트랜잭션이 끝나면
- * 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link #begin} → {@link #busy} → {@link #filtered} → {@link
- * #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
+ * rule_result(적중), 경로형은 rule_walk(길)도, 2홉형은 rule_edge · rule_hop · rule_leg(이을 거래)도, CYCLE 은
+ * rule_edge · rule_core (순환에 들 수 있는 거래)도. 트랜잭션이 끝나면 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link
+ * #begin} → {@link #busy} → {@link #filtered} → {@link #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
  *
  * <p>룰 쿼리는 한 번에 하나만 돈다. 백테스트와 일일 실행은 {@link #enter} 로 같은 줄에 서고 끝나면 {@link #leave} 로 비킨다. 이 서버 안에서만
  * 지켜진다.
@@ -29,6 +29,9 @@ public class RuleEvaluator {
 
   /** 바쁜 계좌 후보를 다시 셀 때 그 쿼리에 주는 시간. 원장이 바뀐 뒤 처음 한 번만 돌고 읽는 양이 정해져 있어 넉넉히 준다. */
   public static final int CANDIDATE_SECONDS = 600;
+
+  // 순환에 들 수 없는 거래 쌍을 걷어내는 횟수의 상한. 넘어도 덜 걷어냈을 뿐 결과는 같다
+  private static final int PEEL_ROUNDS = 200;
 
   private final JdbcTemplate jdbc;
   private final int busyMax;
@@ -372,6 +375,7 @@ public class RuleEvaluator {
       boolean listedDays,
       boolean sameWalks) {
     if (RuleCompiler.path(definition.get("template")) && !sameWalks) {
+      if (RuleCompiler.cycle(definition.get("template"))) core();
       var walks = RuleCompiler.walks(definition, from, to, listedDays);
       jdbc.execute("drop table if exists rule_walk");
       jdbc.update(walks.text(), walks.args().toArray());
@@ -427,6 +431,22 @@ public class RuleEvaluator {
     summary.put("expectedNewAlerts", number(row.get("expected_new_alerts")));
     summary.put("chunked", number(row.get("chunked")));
     return summary;
+  }
+
+  // CYCLE 의 길을 만들기 전에, 순환에 들 수 있는 거래만 rule_core 에 추려 둔다. 세는 거래를 그대로 따라가면 실제 원장에서 쿼리 한도를 넘는다
+  private void core() {
+    jdbc.execute("drop table if exists rule_edge");
+    jdbc.execute(RuleCompiler.EDGES);
+    // 걷어내기는 표 전체를 서로 견주는 일이다. 견줄 표가 메모리에 들어가야 한 번에 몇 초로 끝난다
+    jdbc.execute("set local work_mem = '256MB'");
+    for (int round = 0; round < PEEL_ROUNDS; round++)
+      if (jdbc.update(RuleCompiler.PEEL) == 0) break;
+    jdbc.execute("set local work_mem to default");
+    jdbc.execute("analyze rule_edge");
+    jdbc.execute("drop table if exists rule_core");
+    jdbc.execute(RuleCompiler.CORE);
+    jdbc.execute(RuleCompiler.CORE_INDEX);
+    jdbc.execute("analyze rule_core");
   }
 
   /** 검사 날짜에 거래가 있었는데 바쁜 계좌라서 평가하지 않은 대상 계좌 수. */
