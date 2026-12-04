@@ -4,7 +4,7 @@
  */
 export const ownerTypeNames = {
   Corporation: '법인',
-  Partnership: '합명회사',
+  Partnership: '파트너십',
   'Sole Proprietorship': '개인사업자',
   Individual: '개인',
 };

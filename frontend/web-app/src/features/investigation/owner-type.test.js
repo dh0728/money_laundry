@@ -3,7 +3,7 @@ import { ALL_OWNER_TYPES, matchesOwnerType, ownerTypeCondition, ownerTypeGroup, 
 
 it('소유주 유형의 화면 이름: 네 유형은 옮기고, 뜻을 모르는 값은 원래 단어로 보이고, 유형을 싣지 않는 출처는 비운다', () => {
   expect(ownerTypeLabel('Corporation')).toBe('법인');
-  expect(ownerTypeLabel('Partnership')).toBe('합명회사');
+  expect(ownerTypeLabel('Partnership')).toBe('파트너십');
   expect(ownerTypeLabel('Sole Proprietorship')).toBe('개인사업자');
   expect(ownerTypeLabel('Individual')).toBe('개인');
   expect(ownerTypeLabel('Country')).toBe('기타 · Country');
@@ -16,7 +16,7 @@ it('소유주 유형의 화면 이름: 네 유형은 옮기고, 뜻을 모르는
 
 it('필터 값은 서버의 ownerTypes와 같고, 전체는 조건을 보내지 않는다', () => {
   expect(ownerTypeOptions).toEqual([
-    { value: 'ALL', label: '전체 유형' }, { value: 'Corporation', label: '법인' }, { value: 'Partnership', label: '합명회사' },
+    { value: 'ALL', label: '전체 유형' }, { value: 'Corporation', label: '법인' }, { value: 'Partnership', label: '파트너십' },
     { value: 'Sole Proprietorship', label: '개인사업자' }, { value: 'Individual', label: '개인' }, { value: 'OTHER', label: '기타' },
   ]);
   expect(ownerTypeCondition(ALL_OWNER_TYPES)).toBeUndefined();
