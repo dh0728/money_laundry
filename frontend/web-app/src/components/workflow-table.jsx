@@ -39,7 +39,7 @@ const columnIcons = {
   verdict: ClipboardCheck, '판정': ClipboardCheck,
   pattern: Network, '패턴': Network, kind: Layers, group: Layers, name: FileText, value: Settings2,
   '거래 건수': Hash, '연관 후보': Network, 'Alert 건수': Bell, '거래가 겹치는 Alert 수': Bell,
-  '관련 계좌': Landmark, '관련 계좌 수': Landmark, '원본 라벨': Tag,
+  '관련 계좌': Landmark, '관련 계좌 수': Landmark, '원본 라벨': Tag, '소유주 유형': Tag, '상대 유형': Tag,
 };
 
 export function TableFieldLabel({ column, children }) {

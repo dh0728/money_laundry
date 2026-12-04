@@ -20,7 +20,7 @@ const board = {
       reviewStartedAt: null, readAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {} }, members: [] },
   ],
   transactions: [{ txId: 7, occurredAt: '2023-09-04T15:20:00Z', fromAccountId: 'a', toAccountId: 'b', fromOwnerName: '가', toOwnerName: '나',
-    amountPaid: 100, paymentCurrency: 'USD', paymentFormat: 'ACH', launderingScore: 0.91 }],
+    fromOwnerType: 'Corporation', toOwnerType: null, amountPaid: 100, paymentCurrency: 'USD', paymentFormat: 'ACH', launderingScore: 0.91 }],
 };
 
 // 시험마다 서버 응답을 바꿀 수 있게 getJson 이 이 함수를 부른다.
@@ -43,7 +43,7 @@ test('server cases become screen rows with KST display codes and three-step stat
   expect(closed).toMatchObject({ code: 'A-230906-000005', status: '처리 완료', verdict: 'abnormal', open: false, pattern: 'Cycle', amountByCurrency: { USD: 100 } });
   expect(open).toMatchObject({ code: 'A-230905-000006', status: '처리 전', verdict: 'unjudged', unread: true, elapsed: 3 });
   expect(closed.related[0]).toMatchObject({ code: 'T-230905-00000007', timestamp: '2023-09-05 00:20', verdict: 'abnormal', score: 91,
-    from: { owner: '가', code: 'a' }, to: { owner: '나', code: 'b' } });
+    from: { owner: '가', code: 'a', ownerType: 'Corporation' }, to: { owner: '나', code: 'b', ownerType: null } });
   expect(episode.related[0].verdict).toBe('unjudged');
   expect(transactions).toHaveLength(1);
   // 열람 여부는 서버 값이다.

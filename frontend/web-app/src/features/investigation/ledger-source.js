@@ -83,8 +83,8 @@ export function serverTransactionRecord(row, account) {
     method: row.paymentFormat,
     verdict,
     incoming,
-    from: { owner: row.fromOwnerName ?? '소유주 미상', code: shortId(row.fromAccountId), id: row.fromAccountId },
-    to: { owner: row.toOwnerName ?? '소유주 미상', code: shortId(row.toAccountId), id: row.toAccountId },
+    from: { owner: row.fromOwnerName ?? '소유주 미상', code: shortId(row.fromAccountId), id: row.fromAccountId, ownerType: row.fromOwnerType },
+    to: { owner: row.toOwnerName ?? '소유주 미상', code: shortId(row.toAccountId), id: row.toAccountId, ownerType: row.toOwnerType },
     alertIds: row.alertIds ?? [],
     episodeIds: row.episodeIds ?? [],
   };
@@ -92,17 +92,23 @@ export function serverTransactionRecord(row, account) {
 
 /** API.md §7.1·§9.8 원장 조회. page는 0부터, size는 20으로 고정한다. */
 export function createServerLedgerSource(api = { fetchLedgerOwners, fetchLedgerAccounts, fetchLedgerTransactions }) {
-  const filters = (query, page) => ({ query: query?.trim() || undefined, page, size: LEDGER_PAGE_SIZE });
+  // 소유주 유형(ownerTypes)은 소유주·계좌 목록에만 보낸다. 거래 목록은 유형으로 거르지 않는다.
+  const filters = (query, page, ownerTypes) => ({
+    query: query?.trim() || undefined, page, size: LEDGER_PAGE_SIZE, ...(ownerTypes?.length ? { ownerTypes } : {}),
+  });
   return {
     kind: 'server',
-    async owners({ query, page }, active) {
-      const result = await api.fetchLedgerOwners(filters(query, page), active);
-      return { ...result, content: result.content.map(row => ({ id: row.id, name: row.name ?? '소유주 미상' })) };
-    },
-    async accounts({ query, page, owner }, active) {
-      const result = await api.fetchLedgerAccounts(filters(query, page), owner, active);
+    async owners({ query, page, ownerTypes }, active) {
+      const result = await api.fetchLedgerOwners(filters(query, page, ownerTypes), active);
       return { ...result, content: result.content.map(row => ({
-        id: row.id, label: shortId(row.id), ownerId: row.ownerId, ownerName: row.ownerName ?? '소유주 미상', bankId: row.bankId,
+        id: row.id, name: row.name ?? '소유주 미상', entityType: row.entityType,
+      })) };
+    },
+    async accounts({ query, page, owner, ownerTypes }, active) {
+      const result = await api.fetchLedgerAccounts(filters(query, page, ownerTypes), owner, active);
+      return { ...result, content: result.content.map(row => ({
+        id: row.id, label: shortId(row.id), ownerId: row.ownerId, ownerName: row.ownerName ?? '소유주 미상',
+        ownerEntityType: row.ownerEntityType, bankId: row.bankId,
       })) };
     },
     async transactions({ query, page, owner, account }, active) {

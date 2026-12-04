@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { CaseDataTable, RecordIdCell } from './case-table-components';
 import { FooterPagination } from '../../components/footer-pagination';
-import { ModelScoreTag, ReviewStatusTag, reviewStatusLabel, TransactionRoleTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
+import { ModelScoreTag, OwnerTypeTag, ReviewStatusTag, reviewStatusLabel, TransactionRoleTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
 import { isContextTransaction, transactionRoleLabel } from './case-graph-scope';
+import { ownerTypeLabel } from './owner-type';
 import { currencyColumn, SortableTableHead, tableCount,
   recordRowProps, useTableSelection, useTableSort } from '../../components/workflow-table';
 import { csvDownloadEntry, dateFromCode, inDateRange, TableQueryTools } from '../../components/query-controls';
@@ -32,6 +33,13 @@ const analysisColumns = [
 // 주변 거래가 섞여 있을 때만 '구분' 칸을 보여 준다.
 const roleColumn = { name: '구분', value: row => transactionRoleLabel(row) };
 
+/** 소유주 이름과 유형. 유형을 싣지 않는 출처(Sample 등)에서는 이름만 보인다. */
+function OwnerCell({ party }) {
+  const name = party.owner || '—';
+  if (party.ownerType === undefined) return name;
+  return <Box className="semantic-tag-group"><Text as="span">{name}</Text><OwnerTypeTag type={party.ownerType} /></Box>;
+}
+
 export function TransactionEvidenceTable({ title, transactions = [], showScore = false, analysis = false,
   linkedSelection, selectionControl, highlightedCodes, pageSize, activeCodes }) {
   const scoresVisible = showScore || analysis;
@@ -53,16 +61,20 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
   const page = Math.min(paging.key === pageKey ? paging.page : 0, pageCount - 1);
   const shownRows = paged ? sorting.rows.slice(page * pageSize, (page + 1) * pageSize) : sorting.rows;
   const lastCode = transactions.map(row => row.code).sort().at(-1);
+  // 소유주 유형 열은 소유주를 보이는 표(analysis)에서, 유형을 받은 거래가 있을 때만 내려받기에 넣는다.
+  const typed = analysis && sorting.rows.some(row => row.from.ownerType !== undefined || row.to.ownerType !== undefined);
   const actions = {
     filter: methods.length > 1 ? { label: '결제 수단', value: activeMethod, onChange: setMethod,
       options: ['전체', ...methods].map((label, index) => ({ label, value: index ? label : 'all' })) } : undefined,
     period: lastCode ? { asOf: dateFromCode(lastCode), range, onChange: setRange } : undefined,
     entries: sorting.rows.length ? [csvDownloadEntry('표시 중인 근거 거래', 'evidence-transactions', [
       '거래', ...(rolesVisible ? ['구분'] : []), ...(scoresVisible ? ['모델 점수'] : []), '시각', '송금 계좌', ...(analysis ? ['송금 소유주'] : []),
-      '수취 계좌', ...(analysis ? ['수취 소유주'] : []), '금액', '통화', '결제 수단', '판정', '조사 상태',
+      ...(typed ? ['송금 소유주 유형'] : []), '수취 계좌', ...(analysis ? ['수취 소유주'] : []), ...(typed ? ['수취 소유주 유형'] : []),
+      '금액', '통화', '결제 수단', '판정', '조사 상태',
     ], sorting.rows.map(row => [
       row.code, ...(rolesVisible ? [transactionRoleLabel(row)] : []), ...(scoresVisible ? [row.score ?? ''] : []), row.timestamp, row.from.code, ...(analysis ? [row.from.owner ?? ''] : []),
-      row.to.code, ...(analysis ? [row.to.owner ?? ''] : []),
+      ...(typed ? [ownerTypeLabel(row.from.ownerType)] : []),
+      row.to.code, ...(analysis ? [row.to.owner ?? ''] : []), ...(typed ? [ownerTypeLabel(row.to.ownerType)] : []),
       row.amount, row.currency, row.method, analysis ? verdictLabels[row.verdict] : row.verdict, reviewStatusLabel(row.status),
     ]))] : [],
   };
@@ -88,9 +100,9 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
               ? <ModelScoreTag score={score} /> : '—'}</TableCell>}
             <TableCell><Text as="time" dateTime={timestamp.replace(' ', 'T') + '+09:00'}>{timestamp}</Text></TableCell>
             <TableCell><Text as="code">{from.code}</Text></TableCell>
-            {analysis && <TableCell>{from.owner || '—'}</TableCell>}
+            {analysis && <TableCell><OwnerCell party={from} /></TableCell>}
             <TableCell><Text as="code">{to.code}</Text></TableCell>
-            {analysis && <TableCell>{to.owner || '—'}</TableCell>}
+            {analysis && <TableCell><OwnerCell party={to} /></TableCell>}
             <TableCell numeric>{formatAmount.format(amount)} {currency}</TableCell>
             <TableCell>{method}</TableCell>
             {analysis ? <>

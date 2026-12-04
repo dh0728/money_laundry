@@ -15,7 +15,7 @@ import { ScreenActions } from '../../components/screen-actions';
 import { StatusTag } from '../../components/semantic-tags';
 import { tableCount, WorkflowTable } from '../../components/workflow-table';
 import {
-  changedFromDefault, changeMethod, changesFrom, changeValue, choiceText, differingKeys, emptyKeys, fieldGroups, formFromSetting, formInput,
+  changedFromDefault, changeMethod, changesFrom, changeValue, choiceText, daysText, differingKeys, emptyKeys, fieldGroups, formFromSetting, formInput,
   formValues, methodOf, problemsByField, rangeText, resetToDefaults, sameAsSetting, settingTime, settingValueText, valueType,
 } from './alert-settings-logic';
 import { formatValue, parseValue } from './rule-definition';
@@ -77,7 +77,26 @@ function DraftCard({ draft }) {
 }
 
 /**
- * 설정 하나의 값(보기). 묶음(크기 · 기간 상한, 금액 흐름 …)마다 값과 설명을 늘어놓는다.
+ * 묶음 하나(크기 · 기간 상한, 금액 흐름 …). 머리에 이름과 설명을 두고 그 아래에 값을 한 줄씩 놓는다.
+ * 줄은 왼쪽부터 이름 · 설명 | 값 | 안내(범위 · 기본값 · 적용 중인 값) 세 칸이고, 모든 묶음에서 칸 너비가 같다.
+ */
+function SettingGroup({ group, children }) {
+  return <Box as="section" className="alert-setting-group" aria-label={group.label}>
+    <Box as="header" className="alert-setting-group-head">
+      <Heading level={3}>{group.label}</Heading>
+      {group.description && <Text className="alert-setting-note">{group.description}</Text>}
+    </Box>
+    <Box as="dl" className="alert-setting-rows">{children}</Box>
+  </Box>;
+}
+
+/** 값 한 줄의 첫 칸: 이름과 그 아래의 설명 */
+function SettingName({ field }) {
+  return <Box as="dt">{field.label}{field.description && <Text as="span" className="alert-setting-note">{field.description}</Text>}</Box>;
+}
+
+/**
+ * 설정 하나의 값(보기).
  * @param differs 다른 설정(적용 중인 설정)과 값이 다른 키. 초안을 보여 줄 때만 준다
  */
 function SettingValues({ title, catalog, setting, differs }) {
@@ -87,25 +106,21 @@ function SettingValues({ title, catalog, setting, differs }) {
     <Text role="alert">이 화면이 모르는 묶는 방식입니다({setting.method}). 화면을 새로 고쳐 주세요.</Text>
   </Panel>;
   return <Panel className="alert-setting-values" aria-label={title}>
-    <Box as="header" className="backtest-card-heading"><Heading>{title}</Heading><StatusTag preset="neutral">{method.label}</StatusTag></Box>
+    <Box as="header" className="alert-setting-head"><Heading>{title}</Heading><StatusTag preset="neutral">{method.label}</StatusTag></Box>
     <Text>{method.description}</Text>
-    {fieldGroups(method).map(({ group, fields }) => <Box as="section" key={group.key} className="alert-setting-group" aria-label={group.label}>
-      <Heading level={3}>{group.label}</Heading>
-      {group.description && <Text className="alert-setting-note">{group.description}</Text>}
-      <Box as="dl" className="rule-condition-facts alert-setting-facts">
-        {fields.map(field => {
-          const value = setting.params[field.key];
-          return <Box key={field.key}>
-            <Box as="dt">{field.label}</Box>
-            <Box as="dd">{settingValueText(field, value)}
-              {changedFromDefault(field, value) && <> <StatusTag preset="caution" emphasis="tint">기본값 {settingValueText(field, field.default)}</StatusTag></>}
-              {differs?.has(field.key) && <> <StatusTag preset="running" emphasis="tint">적용 중과 다름</StatusTag></>}
-            </Box>
-            {field.description && <Box as="dd" className="alert-setting-note">{field.description}</Box>}
-          </Box>;
-        })}
-      </Box>
-    </Box>)}
+    {fieldGroups(method).map(({ group, fields }) => <SettingGroup key={group.key} group={group}>
+      {fields.map(field => {
+        const value = setting.params[field.key];
+        return <Box key={field.key} className="alert-setting-row">
+          <SettingName field={field} />
+          <Box as="dd" className="alert-setting-value">{settingValueText(field, value)}</Box>
+          <Box as="dd" className="alert-setting-hint">
+            {changedFromDefault(field, value) && <StatusTag preset="caution" emphasis="tint">기본값 {settingValueText(field, field.default)}</StatusTag>}
+            {differs?.has(field.key) && <StatusTag preset="running" emphasis="tint">적용 중과 다름</StatusTag>}
+          </Box>
+        </Box>;
+      })}
+    </SettingGroup>)}
   </Panel>;
 }
 
@@ -135,28 +150,29 @@ function SettingEditor({ catalog, form, active, problems, disabled, onMethod, on
   const comparable = active.method === form.method;
   const atDefaults = method.fields.every(field => values[field.key] === field.default);
   return <Panel className="alert-setting-values" aria-label="설정 고치기">
-    <Box as="header" className="backtest-card-heading"><Heading>설정 고치기</Heading>
-      <ActionButton shape="pill" surface="floating" disabled={disabled || atDefaults} onClick={onDefaults}>기본값으로 채우기</ActionButton></Box>
-    <Box className="rule-condition">
-      <FormDropdown label="묶는 방식" value={form.method} onValueChange={onMethod} disabled={disabled}>
-        {catalog.methods.map(option => <FormDropdownItem key={option.key} value={option.key} disabled={!option.available}>
-          {option.available ? option.label : `${option.label} (준비 중)`}</FormDropdownItem>)}
-      </FormDropdown>
-      {!comparable && <StatusTag preset="running" emphasis="tint">적용 중 {active.methodLabel}</StatusTag>}
+    <Box as="header" className="alert-setting-head"><Heading>설정 고치기</Heading></Box>
+    <Box className="alert-setting-toolbar">
+      <Box className="rule-condition">
+        <FormDropdown label="묶는 방식" value={form.method} onValueChange={onMethod} disabled={disabled}>
+          {catalog.methods.map(option => <FormDropdownItem key={option.key} value={option.key} disabled={!option.available}>
+            {option.available ? option.label : `${option.label} (준비 중)`}</FormDropdownItem>)}
+        </FormDropdown>
+        {!comparable && <StatusTag preset="running" emphasis="tint">적용 중 {active.methodLabel}</StatusTag>}
+      </Box>
+      <ActionButton shape="pill" surface="floating" disabled={disabled || atDefaults} onClick={onDefaults}>기본값으로 채우기</ActionButton>
     </Box>
     <Text>{method.description}</Text>
     {(problems.get('method') ?? []).map(message => <Text key={message} role="alert" className="alert-setting-problem">{message}</Text>)}
-    {fieldGroups(method).map(({ group, fields }) => <Box as="section" key={group.key} className="alert-setting-group" aria-label={group.label}>
-      <Heading level={3}>{group.label}</Heading>
-      {group.description && <Text className="alert-setting-note">{group.description}</Text>}
-      <Box as="dl" className="rule-condition-facts alert-setting-facts">
-        {fields.map(field => {
-          const value = values[field.key];
-          const messages = value == null ? ['값을 입력해 주세요.'] : problems.get(field.key) ?? [];
-          const activeValue = active.params[field.key];
-          return <Box key={field.key}>
-            <Box as="dt">{field.label}</Box>
-            <Box as="dd" className="rule-condition">
+    {fieldGroups(method).map(({ group, fields }) => <SettingGroup key={group.key} group={group}>
+      {fields.map(field => {
+        const value = values[field.key];
+        const messages = value == null ? ['값을 입력해 주세요.'] : problems.get(field.key) ?? [];
+        const activeValue = active.params[field.key];
+        const days = daysText(field, value);
+        return <Box key={field.key} className="alert-setting-row">
+          <SettingName field={field} />
+          <Box as="dd" className="alert-setting-value">
+            <Box className="rule-condition">
               {field.choices
                 ? <FormDropdown label={field.label} value={value == null ? '' : String(value)} disabled={disabled}
                   onValueChange={next => onValue(field.key, Number(next))}>
@@ -165,19 +181,22 @@ function SettingEditor({ catalog, form, active, problems, disabled, onMethod, on
                 : <>
                   <NumberField field={field} value={value} invalid={messages.length > 0} disabled={disabled} onChange={next => onValue(field.key, next)} />
                   <Text as="span" className="rule-unit">{field.unit}</Text>
+                  {/* 336 시간이 며칠인지 바로 보이게 한다 */}
+                  {days && <Text as="span" className="alert-setting-note">= {days}</Text>}
                 </>}
-              {comparable && value !== activeValue
-                && <StatusTag preset="running" emphasis="tint">적용 중 {settingValueText(field, activeValue)}</StatusTag>}
             </Box>
-            {messages.map(message => <Box as="dd" key={message} className="alert-setting-problem">{message}</Box>)}
-            <Box as="dd" className="alert-setting-note">
-              {field.choices ? '' : `${rangeText(field)} · `}기본값 {field.choices ? choiceText(field, field.default) : settingValueText(field, field.default)}
-            </Box>
-            {field.description && <Box as="dd" className="alert-setting-note">{field.description}</Box>}
-          </Box>;
-        })}
-      </Box>
-    </Box>)}
+            {messages.map(message => <Text as="span" key={message} className="alert-setting-problem">{message}</Text>)}
+          </Box>
+          {/* 안내: 넣을 수 있는 범위, 그리고 적용 중인 값과 다르면 그 값(같으면 기본값) */}
+          <Box as="dd" className="alert-setting-hint">
+            {!field.choices && <Text as="span">{rangeText(field)}</Text>}
+            {comparable && value !== activeValue
+              ? <StatusTag preset="running" emphasis="tint">적용 중 {settingValueText(field, activeValue)}</StatusTag>
+              : <Text as="span">기본값 {field.choices ? choiceText(field, field.default) : settingValueText(field, field.default)}</Text>}
+          </Box>
+        </Box>;
+      })}
+    </SettingGroup>)}
   </Panel>;
 }
 
@@ -406,6 +425,9 @@ export function LiveAlertSettings({ actionsHost }) {
   const note = !liveRules ? '샘플 데이터입니다. 서버에 연결하지 않아 기본 설정만 보여 줍니다.'
     : !editable ? '설정은 관리자가 바꿉니다. 여기서는 보기만 합니다.' : '';
 
+  // 이 화면은 상단 메뉴에 없고 룰 만들기의 템플릿 목록에서 들어온다. 돌아가는 버튼을 하단에 둔다.
+  const back = <PrimaryButton tone="inverse" as="a" href="/rules/new">룰 만들기로</PrimaryButton>;
+
   // 보기만 하는 화면: 초안의 값은 적용 중인 설정과 다를 때만 따로 보여 준다
   if (!editable || !form || !methodOf(catalog, form.method)) {
     return <Box as="section" className="screen-section workflow-panel workflow-alert-settings" aria-label="Alert 생성 설정">
@@ -418,6 +440,7 @@ export function LiveAlertSettings({ actionsHost }) {
       {draft && !draft.sameAsActive
         && <SettingValues title="초안의 값" catalog={catalog} setting={draft} differs={differingKeys(draft, active) ?? undefined} />}
       <SettingHistory rows={history} />
+      <ScreenActions host={actionsHost} stackOnNarrow>{back}</ScreenActions>
     </Box>;
   }
 
@@ -469,7 +492,10 @@ export function LiveAlertSettings({ actionsHost }) {
     <SettingHistory rows={history} />
     <ScreenActions host={actionsHost} stackOnNarrow>
       <PrimaryButton tone="negative" disabled={!draft || busy} aria-haspopup="dialog" onClick={() => setDialog('delete')}>초안 삭제</PrimaryButton>
-      <PrimaryButton tone="inverse" disabled={!dirty || busy} onClick={() => change(() => formFromSetting(catalog, stored, active))}>고친 값 되돌리기</PrimaryButton>
+      {back}
+      {/* 초기화: 저장하지 않은 수정을 전부 버리고 저장된 값(초안, 없으면 적용 중인 설정)으로 돌아간다. 기본값으로 채우기와는 다르다. */}
+      <PrimaryButton tone="inverse" disabled={!dirty || busy} title="저장하지 않은 수정을 버리고 저장된 값으로 돌아갑니다."
+        onClick={() => change(() => formFromSetting(catalog, stored, active))}>초기화</PrimaryButton>
       <PrimaryButton tone="brand" disabled={Boolean(saveBlocked) || busy} title={saveBlocked || undefined}
         onHold={() => void save()}>초안 저장</PrimaryButton>
       <PrimaryButton tone="brand" disabled={Boolean(applyBlocked) || busy} title={applyBlocked || undefined} aria-haspopup="dialog"

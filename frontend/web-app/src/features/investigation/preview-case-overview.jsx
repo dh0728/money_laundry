@@ -16,9 +16,10 @@ import { AISummaryPanel } from '../../components/ai-summary-panel';
 import { SectionDownloadHeading } from '../../components/section-download';
 import { csvDownloadEntry } from '../../components/query-controls';
 import { OverviewScoreChart, overviewScorePoints } from './overview-score-chart';
-import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, SeedSourceTag, StatusTag, VerdictTag,
+import { CaseActorTag, CaseAgeTag, CountTag, LinkTag, ModelScoreTag, OwnerTypeTag, PatternTag, ReviewStatusTag, SeedSourceTag, StatusTag, VerdictTag,
   reviewStatusLabel, verdictLabels } from '../../components/semantic-tags';
 import { seedSourceSummary } from './seed-origin';
+import { ownerTypeLabel } from './owner-type';
 import { TransactionEvidenceTable } from './preview-case-table';
 import { useCaseEvidenceSelection } from './case-evidence-selection';
 import { caseOverviewEvidence, episodeAlertEvidence, relatedJudgments } from './case-overview-evidence';
@@ -355,8 +356,9 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       <LinkTag href={`?${episode ? analysisQuery : accountsQuery}`}>전체 계좌 근거 보기</LinkTag>
     </> : <Text className="overview-note">연결된 거래가 없습니다.</Text>, content: <>
       {focus && <Text>최다 참여 <Text as="strong"><Text as="code">{focus.code}</Text></Text> {focus.transactions.size}/{records.length}건</Text>}
-      <Box as="ul" className="overview-fact-list">{accounts.map(({ code, owner, sent, received }) => <Box as="li" key={code}>
-        <Text as="code">{code}</Text><Text as="span">{owner}</Text><TextParts className="overview-note" items={[`송금 ${sent}`, `수취 ${received}`]} />
+      <Box as="ul" className="overview-fact-list">{accounts.map(({ code, owner, ownerType, sent, received }) => <Box as="li" key={code}>
+        <Text as="code">{code}</Text><Text as="span">{owner}</Text><OwnerTypeTag type={ownerType} />
+        <TextParts className="overview-note" items={[`송금 ${sent}`, `수취 ${received}`]} />
       </Box>)}</Box>
     </> },
     past: { title: '과거 판단', count: prior.length || undefined, content: prior.length ? <>
@@ -467,12 +469,15 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
     caseRuleHits.map(hit => [episode ? alertCode?.(hit.alertId) : row.code, hit.code, hit.versionNo, hit.name,
       hit.templateName, hit.subject, hit.hitDates.join(' · '),
       hit.matchedTxIds.map(txId => transactionCodes.get(txId) ?? txId).join(' · '), hit.evidenceTxCount]));
+  const accountsTyped = accounts.some(account => account.ownerType !== undefined);
   const downloads = {
     judgment: caseCsv('judgment', ['업무 ID', '판정', '처리 기한', '근거 거래 수', '계좌 수', '판정 사유'],
       [[row.code, verdictLabels[row.verdict], row.reviewDueOn, records.length, accounts.length,
         row.judgment && previewJudgmentReason(row.judgment)]]),
-    accounts: caseCsv('accounts', ['계좌', '소유주', '참여 거래 수', '송금 거래 수', '수취 거래 수'],
-      accounts.map(account => [account.code, account.owner, account.transactions.size, account.sent, account.received])),
+    // 소유주 유형 열은 유형을 받은 계좌가 있을 때만 넣는다.
+    accounts: caseCsv('accounts', ['계좌', '소유주', ...(accountsTyped ? ['소유주 유형'] : []), '참여 거래 수', '송금 거래 수', '수취 거래 수'],
+      accounts.map(account => [account.code, account.owner, ...(accountsTyped ? [ownerTypeLabel(account.ownerType)] : []),
+        account.transactions.size, account.sent, account.received])),
     past: caseCsv('past', ['판정 ID', '판정', '시각 (KST)', '대상 ID', '공유 계좌'],
       prior.flatMap(item => item.targets.map(target => [
         item.id, verdictLabels[item.verdict], caseTime(item.at), target.code, target.sharedAccounts.join(' · '),

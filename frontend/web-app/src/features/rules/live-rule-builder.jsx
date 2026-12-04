@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, CircleAlert, Plus, Repeat2, X } from 'lucide-react';
+import { fetchAlertSettings } from '@/api/alertSettings';
 import { createRule, fetchRule, saveRuleDraft, validateRule } from '@/api/rules';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -257,7 +258,14 @@ function IfThenBlock({ catalog, template, definition, change }) {
   </Box>;
 }
 
-function TemplateLibrary({ catalog, selected, locked, onPick }) {
+/** Alert 생성 설정 화면의 주소. 상단 메뉴에는 없고 템플릿 목록 아래의 카드로 들어간다. */
+const alertSettingsPath = '/rules/alert-settings';
+
+/**
+ * @param alertMethod 지금 적용 중인 묶는 방식의 이름. 아직 못 읽었으면 빈 글자다
+ * @param onAlertSettings Alert 생성 설정 카드를 눌렀을 때
+ */
+function TemplateLibrary({ catalog, selected, locked, onPick, alertMethod, onAlertSettings }) {
   const available = catalog.templates.filter(template => template.available);
   const later = catalog.templates.filter(template => !template.available);
   const card = template => <Box as="li" key={template.key}>
@@ -278,6 +286,16 @@ function TemplateLibrary({ catalog, selected, locked, onPick }) {
       <Heading level={3}>이후 제공</Heading>
       <Box as="ul">{later.map(card)}</Box>
     </Box>}
+    {/* 템플릿이 아니라 룰과 모델이 고른 거래를 Alert 로 묶는 설정이다. 누르면 그 화면으로 간다. */}
+    <Box as="section" aria-label="Alert 생성">
+      <Heading level={3}>Alert 생성</Heading>
+      <Box as="ul"><Box as="li">
+        <Button type="button" layout="choice" onClick={onAlertSettings}>
+          <Text as="strong">Alert 생성 설정</Text>
+          <Text as="span">{alertMethod ? `적용 중 · ${alertMethod}` : '씨앗을 Alert로 묶는 방식과 값'}</Text>
+        </Button>
+      </Box></Box>
+    </Box>
   </Panel>;
 }
 
@@ -380,7 +398,9 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
   const [notice, setNotice] = useState('');
   // 이 화면에서 이름이나 조건을 고쳤는가. 새 룰은 템플릿 기본값만으로는 고친 것으로 치지 않는다.
   const [touched, setTouched] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  // 저장하지 않고 나가려 할 때 물어볼 것: 가려는 주소. 묻지 않을 때는 null 이다
+  const [leaving, setLeaving] = useState(null);
+  const [alertMethod, setAlertMethod] = useState('');
   const formId = useId();
   const sequence = useRef(0);
 
@@ -408,6 +428,13 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
     });
     return () => { current = false; };
   }, [initialRuleId, attempt]);
+
+  // 템플릿 목록의 Alert 생성 설정 카드에 적용 중인 묶는 방식을 적는다. 못 읽어도 카드는 그대로 쓴다.
+  useEffect(() => {
+    let current = true;
+    fetchAlertSettings().then(view => { if (current) setAlertMethod(view.active.methodLabel); }, () => undefined);
+    return () => { current = false; };
+  }, []);
 
   const template = catalog && templateKey ? templateOf(catalog, templateKey) : null;
   const definition = templateKey ? drafts[templateKey] : null;
@@ -461,7 +488,9 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
     setFailure('');
   };
   const leavePath = saved ? `/rules?rule=${encodeURIComponent(saved.code)}` : '/rules';
-  const cancel = () => (unsaved ? setLeaving(true) : openRulePage(leavePath));
+  // 고친 내용이 있으면 나가기 전에 묻는다
+  const leave = path => (unsaved ? setLeaving(path) : openRulePage(path));
+  const cancel = () => leave(leavePath);
   const pick = key => {
     if (saved || key === templateKey) return;
     setDrafts(current => (current[key] ? current : { ...current, [key]: definitionFromTemplate(templateOf(catalog, key)) }));
@@ -494,7 +523,8 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
   const emphasis = sentence ? summaryEmphasis(catalog, template, definition) : undefined;
 
   return <Box className="screen-row screen-rule-editor rule-builder">
-    <TemplateLibrary catalog={catalog} selected={templateKey} locked={Boolean(saved)} onPick={pick} />
+    <TemplateLibrary catalog={catalog} selected={templateKey} locked={Boolean(saved)} onPick={pick}
+      alertMethod={alertMethod} onAlertSettings={() => leave(alertSettingsPath)} />
     <Panel className="rule-draft-editor" aria-label="룰 만들기">
       <Box as="header" className="rule-builder-heading">
         <Heading>{saved ? `${saved.code} · v${saved.versionNo} 작성 중` : '새 룰'}</Heading>
@@ -518,7 +548,7 @@ export function LiveRuleBuilder({ actionsHost, initialRuleId = ruleFromAddress()
       </Box>
     </Panel>
     <Checklist check={check} checking={checking} failure={checkFailure} />
-    {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); setTouched(false); openRulePage(leavePath); }} />}
+    {leaving && <LeaveConfirm onStay={() => setLeaving(null)} onLeave={() => { setLeaving(null); setTouched(false); openRulePage(leaving); }} />}
     <ScreenActions host={actionsHost} stackOnNarrow>
       <ActionButton shape="pill" surface="floating" onClick={cancel}>취소</ActionButton>
       <PrimaryButton tone="brand" aria-controls={formId} disabled={!canSave} title={nameProblem || undefined}

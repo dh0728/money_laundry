@@ -73,8 +73,9 @@ export const serverIdFromCode = code => Number(code.split('-')[2]);
 function transactionRow(row) {
   const code = transactionCode(row);
   const timestamp = kstTimestamp(row.occurredAt);
-  const from = { owner: row.fromOwnerName, code: row.fromAccountId };
-  const to = { owner: row.toOwnerName, code: row.toAccountId };
+  // ownerType: 소유주 유형(서버가 준 원래 단어, 없으면 null). 유형을 싣지 않는 옛 서버에서는 undefined라 태그를 그리지 않는다.
+  const from = { owner: row.fromOwnerName, code: row.fromAccountId, ownerType: row.fromOwnerType };
+  const to = { owner: row.toOwnerName, code: row.toAccountId, ownerType: row.toOwnerType };
   return {
     code, timestamp, amount: Number(row.amountPaid), currency: row.paymentCurrency, method: row.paymentFormat,
     incoming: false, verdict: 'unjudged', status: '처리 전', from, to,

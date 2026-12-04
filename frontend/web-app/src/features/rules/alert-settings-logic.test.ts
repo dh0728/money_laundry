@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { AlertSetting, AlertSettingCatalog, AlertSettingField, AlertSettingMethod } from '@/api/alertSettings'
 import {
-  changedCount, changedFromDefault, changeMethod, changesFrom, changeValue, choiceText, differingKeys, emptyKeys, fieldGroups, formFromSetting, formInput,
+  changedCount, changedFromDefault, changeMethod, changesFrom, changeValue, choiceText, daysText, differingKeys, emptyKeys, fieldGroups, formFromSetting, formInput,
   formValues, methodOf, problemsByField, rangeText, resetToDefaults, sameAsSetting, settingTime, settingValueText, valueType,
 } from './alert-settings-logic'
 
@@ -34,6 +34,11 @@ it('값은 단위를 붙여 적고, 하루 단위로 떨어지는 시간에는 �
   expect(settingValueText(hopLag, 30)).toBe('30 시간')
   expect(settingValueText(field('context_score_min', 'CONTEXT', 'DECIMAL', '점수', 0.01), 0.01)).toBe('0.01 점수')
   expect(settingValueText(coreMax, undefined)).toBe('—')
+  // 입력 칸 옆에는 일수만 따로 적는다
+  expect(daysText(hopLag, 336)).toBe('14일')
+  expect(daysText(hopLag, 30)).toBe('')
+  expect(daysText(hopLag, null)).toBe('')
+  expect(daysText(coreMax, 48)).toBe('')
 })
 
 it('기본값과 다른 값을 가려내고 센다', () => {

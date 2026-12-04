@@ -69,6 +69,8 @@ it('적용 중인 기본 설정의 방식 · 정책 이름과 묶음별 값을 �
   expect(screen.queryByRole('region', { name: '설정 고치기' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '초안 저장' })).not.toBeInTheDocument();
   expect(validateAlertSetting).not.toHaveBeenCalled();
+  // 상단 메뉴에 없는 화면이라 룰 만들기로 돌아가는 버튼을 둔다
+  expect(screen.getByRole('link', { name: '룰 만들기로' })).toHaveAttribute('href', '/rules/new');
 });
 
 it('초안이 적용 중인 설정과 다르면 초안의 값을 따로 보이고 다른 값에 표시를 붙인다', async () => {
@@ -86,10 +88,11 @@ it('초안이 적용 중인 설정과 다르면 초안의 값을 따로 보이�
   const limit = within(part('초안의 값').getByRole('region', { name: '크기 · 기간 상한' }));
   const coreMax = limit.getByText('Alert 하나의 최대 거래 수').nextElementSibling;
   expect(coreMax).toHaveTextContent('32건');
-  expect(within(coreMax).getByText('기본값 64건')).toBeInTheDocument();
-  expect(within(coreMax).getByText('적용 중과 다름')).toBeInTheDocument();
+  // 값 칸 옆의 안내 칸에 기본값과 적용 중인 설정과의 차이를 적는다
+  expect(within(coreMax.nextElementSibling).getByText('기본값 64건')).toBeInTheDocument();
+  expect(within(coreMax.nextElementSibling).getByText('적용 중과 다름')).toBeInTheDocument();
   // 같은 값에는 붙이지 않는다
-  expect(within(limit.getByText('Alert 하나의 최대 기간').nextElementSibling).queryByText('적용 중과 다름')).not.toBeInTheDocument();
+  expect(limit.getByText('Alert 하나의 최대 기간').nextElementSibling.nextElementSibling).toBeEmptyDOMElement();
 });
 
 it('적용 중인 설정과 값이 같은 초안은 값을 따로 보이지 않고 적용할 수 없다고 알린다', async () => {
@@ -118,7 +121,7 @@ it('단순 계좌 연결이 적용 중이면 그 방식의 값과 적용한 사�
   expect(values.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['연결', '크기 · 기간 상한', '허브 제외']);
   const link = within(values.getByRole('region', { name: '연결' })).getByText('이웃한 두 씨앗의 최대 간격').nextElementSibling;
   expect(link).toHaveTextContent('96 시간 (4일)');
-  expect(within(link).getByText('기본값 168 시간 (7일)')).toBeInTheDocument();
+  expect(within(link.nextElementSibling).getByText('기본값 168 시간 (7일)')).toBeInTheDocument();
 
   const history = within(screen.getByRole('table', { name: '지난 설정' }));
   expect(history.getByText('block-pin-3').closest('tr')).toHaveTextContent('Alert 생성 알고리즘');
@@ -161,12 +164,18 @@ it('관리자는 값을 고쳐 검증을 받고 초안으로 저장한다', asyn
   expect(button('초안 저장')).toHaveAttribute('title', '적용 중인 설정과 같은 값입니다.');
   expect(button('적용')).toHaveAttribute('title', '저장된 초안이 없습니다.');
   expect(button('초안 삭제')).toBeDisabled();
+  expect(screen.getByRole('link', { name: '룰 만들기로' })).toHaveAttribute('href', '/rules/new');
 
   // 값을 고치면 0.3초 모아서 값 전부를 검증에 보낸다
   fireEvent.change(editor.getByLabelText(coreMaxLabel), { target: { value: '32' } });
   await waitFor(() => expect(lastChecked()).toEqual({ method: 'ALGORITHM', params: { ...base.active.params, core_max: 32 } }), { timeout: 3000 });
-  // 달라진 값에는 적용 중인 값을 같이 보인다
+  // 달라진 값의 안내 칸에는 기본값 대신 적용 중인 값을 보인다. 시간 값 옆에는 일수를 적는다
   expect(editor.getByText('적용 중 64건')).toBeInTheDocument();
+  expect(editor.getByLabelText(coreMaxLabel).closest('dd').nextElementSibling).not.toHaveTextContent('기본값');
+  const span = editor.getByLabelText('Alert 하나의 최대 기간').closest('dd');
+  expect(span).toHaveTextContent('= 14일');
+  expect(span.nextElementSibling).toHaveTextContent('24 ~ 720 시간');
+  expect(span.nextElementSibling).toHaveTextContent('기본값 336 시간 (14일)');
   await waitFor(() => expect(part('확인 결과').getByText('alg-0123456789ab')).toBeInTheDocument(), { timeout: 3000 });
 
   const draft = savedDraft();
@@ -183,7 +192,7 @@ it('관리자는 값을 고쳐 검증을 받고 초안으로 저장한다', asyn
   expect(button('초안 삭제')).toBeEnabled();
 });
 
-it('검증이 준 문제는 그 값 아래에 보이고, 빈 값은 검증에 보내지 않으며, 고친 값을 되돌릴 수 있다', async () => {
+it('검증이 준 문제는 그 값 아래에 보이고, 빈 값은 검증에 보내지 않으며, 초기화하면 저장된 값으로 돌아간다', async () => {
   const rangeProblem = 'Alert 하나의 최대 거래 수: 2 이상 256 이하의 정수여야 합니다.';
   vi.mocked(validateAlertSetting).mockImplementation(input => Promise.resolve(input.params.core_max > 256
     ? { ok: false, problems: [{ field: 'core_max', message: rangeProblem }], params: input.params, policyVersion: null, isDefault: null, sameAsActive: null }
@@ -204,10 +213,10 @@ it('검증이 준 문제는 그 값 아래에 보이고, 빈 값은 검증에 �
 
   // 칸에서 나오면(버튼을 누르면 칸에서 나온다) 적던 글자를 버리고 값을 다시 보여 준다
   fireEvent.blur(editor.getByLabelText(coreMaxLabel));
-  fireEvent.click(button('고친 값 되돌리기'));
+  fireEvent.click(button('초기화'));
   expect(editor.getByLabelText(coreMaxLabel)).toHaveValue('64');
   expect(editor.queryByText('값을 입력해 주세요.')).not.toBeInTheDocument();
-  expect(button('고친 값 되돌리기')).toBeDisabled();
+  expect(button('초기화')).toBeDisabled();
 });
 
 it('묶는 방식을 바꾸면 그 방식의 값으로 바뀌고, 시간 제한은 정해진 것 가운데서 고른다', async () => {
