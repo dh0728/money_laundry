@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -74,8 +75,24 @@ class ClientTests(unittest.TestCase):
 
 
 class ScreenTests(unittest.TestCase):
+    def setUp(self):
+        # 로그인한 세션으로 시작한다. 로그인 양식은 조작패널 테스트가 다룬다.
+        me = patch('api_client.ApiClient.me', return_value={'role': 'STAFF'})
+        me.start()
+        self.addCleanup(me.stop)
+
     def run_app(self):
-        return AppTest.from_string('from app import main\nmain()').run(timeout=15)
+        app = AppTest.from_string('from app import main\nmain()')
+        base = os.getenv('AML_DEMO_API_URL', 'http://127.0.0.1:8080')
+        app.session_state['staff_client'] = ApiClient(base)
+        return app.run(timeout=15)
+
+    def test_login_required_before_reading(self):
+        with patch('api_client.ApiClient.get') as get:
+            app = AppTest.from_string('from app import main\nmain()').run(timeout=15)
+            self.assertFalse(app.exception)
+            self.assertEqual(get.call_count, 0)
+            self.assertIn('아이디', [item.label for item in app.text_input])
 
     def test_empty_and_connection_failure(self):
         with patch('api_client.ApiClient.get', return_value=page([])):
