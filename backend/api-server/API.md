@@ -306,6 +306,7 @@ GET /api/v1/ledger/transactions?from=2023-09-01&to=2023-09-10&account={accountId
 | judgement | 복수 허용: SUSPICIOUS,NORMAL,UNANALYZED. 사람 판정이 아닌 최신 유효 모델 점수 기준 |
 | payments | 복수 결제 수단, 최대30개. `/api/v1/review/payment-formats`의 실제 값 사용 |
 | query | 최대200자. 가명 표시명/번호·소유주 UUID·계좌 ID·거래 ID 부분 검색 |
+| ownerTypes | 복수 허용: `Corporation`, `Partnership`, `Sole Proprietorship`, `Individual`, `OTHER`. **owners·accounts 목록에만** 쓴다. `OTHER`는 네 유형이 아닌 값(`Country`·`Direct` 등)과 유형 없음(null). 모르는 값이거나 transactions에 보내면 400. 다른 조건이 없으면 거래에 나오지 않은 소유주·계좌도 포함한 전체에서 거른다 |
 | directions | IN/OUT 복수, account 선택 필수. 같은 계좌 송수신도 중복 반환하지 않음 |
 | page, size | page≥0, size1~200. 기본0/20 |
 
@@ -315,8 +316,8 @@ GET /api/v1/ledger/transactions?from=2023-09-01&to=2023-09-10&account={accountId
 
 | 목록 | content 항목의 실제 필드 |
 |---|---|
-| owners | `{id: UUID, name: string}`. name은 적재 때 저장한 가명 표시명 |
-| accounts | `{id: string, ownerId: UUID, ownerName: string, bankId: number}`. id는 `은행번호-일련번호` |
+| owners | `{id: UUID, name: string, entityType: string 또는 null}`. name은 적재 때 저장한 가명 표시명, entityType은 소유주 유형 |
+| accounts | `{id: string, ownerId: UUID, ownerName: string, ownerEntityType: string 또는 null, bankId: number}`. id는 `은행번호-일련번호` |
 | transactions | 아래 필드 표 참조 |
 
 | 거래 필드 | 타입·의미 |
@@ -326,6 +327,7 @@ GET /api/v1/ledger/transactions?from=2023-09-01&to=2023-09-10&account={accountId
 | fromAccountId, toAccountId | `은행번호-일련번호` string, 송·수취 가명 계좌 |
 | fromOwnerId, toOwnerId | UUID string, 송·수취 가명 소유주 |
 | fromOwnerName, toOwnerName | 통합 시 저장한 가명 소유주 이름 |
+| fromOwnerType, toOwnerType | string 또는 null, 송·수취 소유주 유형 |
 | fromBankId, toBankId | number, 은행 코드 |
 | amountPaid, amountReceived | number, 송금액·수취액 |
 | amountUsd | number, 원장에 저장된 USD 환산액 |
@@ -341,6 +343,8 @@ GET /api/v1/ledger/transactions?from=2023-09-01&to=2023-09-10&account={accountId
 | judgement | SUSPICIOUS / NORMAL / UNANALYZED |
 
 최신 유효 점수는 완료된 분석/유효 run 기준이며 미완료 결과를 노출하지 않는다. 적재된 원장의 정상·의심·미분석을 모두 조회한다.
+
+소유주 유형(`core.owners.entity_type`)은 적재 때 원본 소유주 이름의 번호 앞부분에서 뽑은 이름 없는 분류다. 저장된 원래 단어 그대로(`Corporation` 등) 돌려주고 화면 표시 이름은 프론트가 정한다. 뽑지 못한 소유주는 null이다. 거래 목록은 유형으로 거르지 않는다(소유주·계좌를 유형으로 고른 뒤 그 소유주·계좌의 거래를 본다).
 
 소유주는 적재 시 저장한 `이름#번호` 가명을 반환한다. 번호는 최소5자리이며 초과 자릿수는 유지한다. 이름으로 개체를 병합하지 않고 전체 UUID로 선택·필터한다. 계좌 ID(`은행번호-일련번호`)는 원문 계좌번호가 아니다.
 
@@ -368,10 +372,12 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 | POST /api/v1/review/work-requests | `{type,caseId,recipient,reason,deadline,reviewStatus,related}`. 응답 `{id}` |
 | POST /api/v1/review/work-requests/{id}/resolve | `{action,note,assignee,reviewStatus}`. 보낸 사람: `cancelled`(적용 전 요청만). 받은 사람: ADMIN `approved/declined`, STAFF `completed/needs-discussion`, note 필수 |
 | POST /api/v1/review/work-requests/read | `{ids}`. 내 읽지 않음 표시를 지운다 |
-| GET /api/v1/review/account-nodes | ids=가명 계좌 ID 목록. 원문 이름·계좌번호 제외 |
+| GET /api/v1/review/account-nodes | ids=가명 계좌 ID 목록. `[{id,ownerId,ownerName,ownerEntityType,bankId}]`. 원문 이름·계좌번호 제외 |
 | GET /api/v1/review/payment-formats | 원장에 존재하는 결제 수단 목록 |
 
 board의 사건 행은 `caseId,kind,status,outcome,assigneeId,assigneeName,assigneeUsername,dueOn,createdAt,assignedAt,closedAt,ageDays,readAt,reviewStartedAt,episodeId(Alert)/linkedAlertIds·links(Episode),pendingCount,sourceAlertIds,primaryTypes,summary,members,judgment,edits`다. Episode의 links는 Alert 연결 기록 `[{action(TRANSFER/UNLINK/DISSOLVE),alertIds,reason,actor,at}]`이며 오래된 것부터 담는다. 첫 TRANSFER의 reason이 Episode를 만든 사유다. 현재 거래는 뷰 `review.current_members`(공개 버전 거래 − `alert_tx_edits` + 옮겨 온 거래)로 계산한다. 거래 판정은 사건 판정(Alert 자신 또는 소속 Episode)을 따른다. reason은 4000자 이하다.
+
+board의 transactions 행은 `txId,occurredAt,fromAccountId,toAccountId,fromOwnerName,toOwnerName,fromOwnerType,toOwnerType,amountPaid,paymentCurrency,paymentFormat,launderingScore,suspicious`다. fromOwnerType·toOwnerType은 §8의 소유주 유형과 같은 값이다(없으면 null).
 
 ### 업무 요청
 
