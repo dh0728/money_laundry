@@ -22,6 +22,14 @@ describe('case overview evidence', () => {
     ]);
   });
 
+  it('keeps the owner type of each account for the accounts panel', () => {
+    const typed = [{ ...transfers[0], from: { ...hub, ownerType: 'Corporation' }, to: { ...recipient, ownerType: null } }];
+    expect(caseOverviewEvidence(typed).accounts.map(account => [account.code, account.ownerType]))
+      .toEqual([[hub.code, 'Corporation'], [recipient.code, null]]);
+    // 유형을 싣지 않는 출처의 계좌에는 값이 없다.
+    expect(caseOverviewEvidence(transfers).accounts.every(account => account.ownerType === undefined)).toBe(true);
+  });
+
   it('does not assign a center when participation is tied', () => {
     expect(caseOverviewEvidence([transfers[0]])).toMatchObject({ focus: undefined, flows: [] });
   });
