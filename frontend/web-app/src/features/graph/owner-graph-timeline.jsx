@@ -11,7 +11,7 @@ import { useSpringNodeDrag } from './graph-node-drag';
 import { Box } from '../../components/layout-primitives';
 import { OwnerFlowAccount, OwnerFlowDiagram, OwnerFlowEdge, OwnerFlowLane, OwnerFlowPeriods, readOwnerFlowDesign } from '../../components/charts/charts/owner-flow-diagram';
 import { readGraphFlowMarkers } from '../../components/charts/charts/graph-flow-pulse';
-import { flowMarkers } from './graph-case-groups';
+import { flowMarkers, withinHighlight } from './graph-case-groups';
 import { useAppReducedMotion } from '@/hooks/use-reduced-motion';
 
 const dragThreshold = 5;
@@ -28,7 +28,7 @@ function ownerComparisonPeriods({ groups, timeByCode, times, formatTime, width, 
     const start = Math.min(...evidence), end = Math.max(...evidence);
     const summary = start === end ? formatTime(start) : `${formatTime(start)} ~ ${formatTime(end)}`;
     return [{ id, color, x1: xFor(start), x2: xFor(end), y: 32 + index * 20,
-      summary, muted: highlightedCase && highlightedCase !== id }];
+      summary, muted: !withinHighlight(highlightedCase, [id]) }];
   });
 }
 
@@ -173,15 +173,15 @@ export function OwnerGraphTimeline({
     const markers = flowMarkers(caseIds, screen, spacing).map(({ t, caseId }) => {
       const group = memberships.find(entry => entry.id === caseId);
       if (!group) return { t, radius: markerDesign.dotRadius / camera.scale, fill: 'var(--text)', opacity: markerDesign.dotOpacity };
-      const dimmed = highlightedCase && highlightedCase !== caseId;
+      const dimmed = !withinHighlight(highlightedCase, [caseId]);
       return { t, shape: group.shape, radius: markerDesign.markerRadius / camera.scale,
         fill: dimmed ? 'var(--case-graph-dimmed)' : group.color, stroke: 'var(--graph-flow-highlight)',
         strokeWidth: markerDesign.outline / camera.scale };
     });
     return { markers, still, duration: Math.max(screen, 1) / markerDesign.speed };
   };
-  const highlightedCodes = groups.find(group => group.id === highlightedCase)?.transactionIds;
-  const isHighlighted = rows => !highlightedCodes || rows.some(row => highlightedCodes.has(row.code));
+  const highlightedGroups = highlightedCase?.size ? groups.filter(group => highlightedCase.has(group.id)) : undefined;
+  const isHighlighted = rows => !highlightedGroups || rows.some(row => highlightedGroups.some(group => group.transactionIds.has(row.code)));
   const dragHandlers = id => ({
     ...nodeHandlers(id),
     onPointerDownCapture() { suppressClick.current = false; },
