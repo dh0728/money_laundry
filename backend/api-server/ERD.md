@@ -61,10 +61,10 @@ erDiagram
 | analysis | features, scores, current_scores | 실행별 피처·점수, 완료 후 공개되는 거래별 점수 참조 |
 | analysis | score_ledger | 입력 고정 때의 완료 현재 점수 장부(선행 점수) |
 | analysis | alert_origin_ledger | 입력 고정 때의 모든 공개 Alert(종결·병합 별칭 포함) 공개 근거 버전 장부. 실행 산출 연결은 alert_versions.run_id |
-| analysis | alert_plans | 실행 토큰·세대·SHA-256으로 검증하는 공개 준비 계획(canonical JSON TEXT) |
-| review | alerts | Alert 담당·상태·종결 결과·조사 착수·처리 기한(due_on)·공개 버전·병합 대표 ID·현재 범위 요약/revision/digest |
+| analysis | alert_plans | 실행 토큰·세대·SHA-256으로 검증하는 공개 준비 계획(canonical JSON TEXT). ALERT_TYPES 단계가 계획마다 Alert 유형(type_code·type_probability·6유형 type_probabilities·type_model_version)을 채운다 |
+| review | alerts | Alert 담당·상태·종결 결과·조사 착수·처리 기한(due_on)·공개 버전·병합 대표 ID·현재 범위 요약/revision/digest·현재 Alert 유형(type_* 열)과 재판정 상태(type_status JUDGED/PENDING/RUNNING/FAILED, type_request 요청 번호, type_status_at) |
 | review | episodes | Episode 담당·상태·종결 결과·처리 기한(due_on)·현재 범위 요약/revision/digest. Alert와 별도 테이블 |
-| review | alert_versions, alert_transactions, alert_coverage_checks | 버전별 불변 생성 근거·거래·커버리지. alert_transactions.seed_risk는 당시 SEED의 p_laundering이며 나머지는 NULL. 현재 위험도는 현재 조사 범위에서 계산해 root summary와 생성 컬럼 risk_score에 저장 |
+| review | alert_versions, alert_transactions, alert_coverage_checks | 버전별 불변 생성 근거·거래·커버리지. alert_transactions.seed_risk는 당시 SEED의 p_laundering이며 나머지는 NULL. 현재 위험도는 현재 조사 범위에서 계산해 root summary와 생성 컬럼 risk_score에 저장. alert_versions.type_*는 그 버전을 판정한 Alert 유형 |
 | review | judgments | Alert 또는 Episode의 판정(정상/이상, 사유 유형, 근거·관찰·판정 사유, 판정자·시각). 유효한 판정은 사건당 하나이며, 재검토로 다시 열면 이전 판정은 superseded_at을 채워 기록으로 남긴다 |
 | review | ai_reports | 법정 STR 작성을 위한 분석 보고서. '의심' 판정(judgment_id) 하나를 근거로 만든다. 코드가 만든 사실 목록·표(facts), Claude 서술(ai_output), 담당자 수정본(edited_output), 입력 해시·모델·프롬프트 버전, 생성 상태(GENERATED/FAILED)·실패 코드, 작성자·수정자와 시각. 다시 만들면 새 줄을 쌓고 최신 줄을 보여 준다 |
 | review | work_requests | 보관함의 업무 요청·지시(유형, 대상 사건, 보낸 사람·받는 사람, 사유, 기한, 상태, 처리 내용, 적용 시각과 적용 전 상태, 읽지 않은 사람) |
@@ -84,9 +84,9 @@ erDiagram
 | ops | model_risk_bands | 설정 화면의 모델 점수 위험 구간(주의·위험 시작 점수, 한 행). 화면 표시 기준이며 초기화 대상이 아님 |
 | ops | dashboard_dirty | component·영향 범위·source transaction별 요청. PIPELINE/INVESTIGATION scope는 component에서 생성 |
 | ops | dashboard_refresh_state | 영역별 성공 버전/시각·연속 실패·재시도 시각·소요시간·안전한 오류 코드 |
-| ops | dashboard_model_counts | 거래일·탐지일·이진판정·유형별 건수. 수신/분석/의심 건수와 모델 분포 |
+| ops | dashboard_model_counts | 거래일·탐지일·이진판정별 건수. 수신/분석/의심 건수와 모델 분포 |
 | ops | dashboard_tx_hours, dashboard_score_points, dashboard_first_seen | 거래일별 시간대 건수, 점수(1점 단위) 분포, 처음 등장한 계좌·소유주 수. 대시보드 갱신 작업이 채운다 |
-| ops | dashboard_case_counts | 상태·담당·생성/배정/종결/첫 열람 시각·Episode 소속별 사건 건수. 정규화 JSON group_key PK, 변경된 키의 차이만 반영 |
+| ops | dashboard_case_counts | 상태·담당·생성/배정/종결/첫 열람 시각·Episode 소속·Alert 유형별 사건 건수. 정규화 JSON group_key PK, 변경된 키의 차이만 반영 |
 | ops | dashboard_case_items | 우선순위/오래된 Episode용 작은 현재 사건 투영. 상세 JSON 없음 |
 | ops | dashboard_report_counts | 거래일별 적재 완료되지 않은 원장 업로드 건수 |
 | ops | dashboard_delivery_days | 탐지 업무일과 대상 거래일 대응 |

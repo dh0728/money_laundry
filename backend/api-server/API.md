@@ -67,15 +67,15 @@
 | ANALYSIS | `FAILED` | 영구 실패 또는 3회 소진 | 명시 resume만 허용 |
 
 - 작업 상태와 errorCode는 별개다. 오류 코드로 실패 원인을 확인하고, 원문 저장 컬럼은 [ERD](ERD.md)를 참조한다.
-- `WAIT_INGEST → FREEZE_INPUT → FEATURES → INFERENCE → SCORES → ALERTS → COMPLETE`. runId UUID는 입력 세대, executionId는 단계 시도다. 등록 시 `analysis.receipts`에 cutoff 이하의 전체 수신 ID를 고정하고 적재중인 고정 수신 대상의 종료를 기다린다. 기술적 INGEST 실패는 `INGEST_FAILED`이며 TARGET0이고 후속 Alert 맥락 보완도 없으면 `EMPTY_INPUT`으로 종료한다. 후속 보완이 있으면 모델 실행을 건너뛰고 ALERTS로 진행한다. 시연 백필 작업은 TARGET이 있어도 FREEZE_INPUT 직후 `BACKFILL`로 완료한다.
+- `WAIT_INGEST → FREEZE_INPUT → FEATURES → INFERENCE → SCORES → ALERTS → ALERT_TYPES → COMPLETE`. runId UUID는 입력 세대, executionId는 단계 시도다. 등록 시 `analysis.receipts`에 cutoff 이하의 전체 수신 ID를 고정하고 적재중인 고정 수신 대상의 종료를 기다린다. 기술적 INGEST 실패는 `INGEST_FAILED`이며 TARGET0이고 후속 Alert 맥락 보완도 없으면 `EMPTY_INPUT`으로 종료한다. 후속 보완이 있으면 모델 실행을 건너뛰고 ALERTS로 진행한다. 시연 백필 작업은 TARGET이 있어도 FREEZE_INPUT 직후 `BACKFILL`로 완료한다.
 - FREEZE_INPUT은 cutoff까지 수신·적재된 원장 파일 목록(`analysis.source_manifest`)을 고정한다. 입력 자격은 그 파일의 거래 중 cutoff 이전에 발생한 거래다. 적재된 거래는 바뀌지 않으므로, 지난 고정 이후 다시 평가하는 거래는 두 파일 목록이 다른 파일의 거래와 두 cutoff 사이에 발생한 거래뿐이다. TARGET은 그중 완료 run이 점수를 매기지 않았고 다른 run이 갖고 있지 않은 거래다. Alert 공개 직전에는 cutoff까지의 파일 목록이 고정 때와 같은지 다시 확인하고, 다르면 `STALE_INPUT`이다.
 
 - 같은 단계·오류 최초 포함3연속 실패에서FAILED. 연결(DB/S3)은30초/2분, 계산은1분/5분 뒤 재시도한다. 설정·계약 오류는 즉시FAILED. 교대 오류 전체 상한은 없다. 정상 단계/명시resume만 연속 실패 주기를 끝내며 이력은 보존한다. 
 - 단일 BE 기준으로 전용 연결의 DB 세션 advisory lock을 Runner 생존기간 유지하고 소유자만 실행/잔여 RUNNING 복구한다. 종료 시 잠금을 해제하고 연결 상실 시 재획득한다. 실행 UUID 확인과 DB 쓰기로 오래된 실행을 차단한다. 정상 prepare 결과는 실행중 JVM에서 유지하고 DB 복구 시 단계 결과·이력을 저장한다. DB 장애 중 미저장 실패 횟수/산출물은 프로세스까지 종료되면 소실될 수 있다. 정확한 횟수 영속성을 보장하지 않는다.
-- Python `worker/analysis_entry.py`는 FEATURES/INFERENCE/SCORES/ALERTS를, `worker/ingest_entry.py`는 원장 적재를 맡는다. 설정 없는 모델 실행은 `PIPELINE_NOT_CONFIGURED`이고, Alert 저장에는 원격 추론 설정이 필요하지 않다.
+- Python `worker/analysis_entry.py`는 FEATURES/INFERENCE/SCORES/ALERTS/ALERT_TYPES를, `worker/alert_type_rejudge_entry.py`는 Alert 유형 재판정(§9)을, `worker/ingest_entry.py`는 원장 적재를 맡는다. 설정 없는 모델 실행은 `PIPELINE_NOT_CONFIGURED`이고, Alert 저장에는 원격 추론 설정이 필요하지 않다.
 - Python은 원장 적재 및 analysis 산출물의 DB 읽기/쓰기를 담당한다. Alert는 준비 계획까지만 저장하고 review 공개는 Spring이 분석 완료 트랜잭션에서 수행한다. 자신의 트랜잭션에서 실행 토큰 확인·데이터 저장·단계 완료를 원자 처리하고 Runner가 DB로 확인해야 한다. Java JDBC 트랜잭션에 별도 프로세스가 참여하지 않는다. 원격 추론은 고정 job/request/round 식별자로 상태·결과를 조회하며, 새 executionId만으로 모델을 다시 실행하지 않는다.
 - 모델 요청은 TARGET ID(targets)와 재료(transactions: 고정 입력 거래 전체, accounts: 계좌별 엔티티 유형·은행 국가)를 함께 보낸다. Alert 구성은 달력 이동 탐색용 고정 CONTEXT도 사용한다. Python FEATURES→INFERENCE→SCORES→ALERTS가 연결되어 있으며 구체적인 Alert 정책은 §3.1을 따른다.
-- 새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 추론 서버가 재료에서 피처·그래프를 만든다), 유형 모델은 `demo-random-v1/demo-input-v1` 시연 변환기다. 이진 모델을 바인딩한 실행은 의심 기준을 모델 권장값 0.194997844로 기록한다. 시연 변환기의 입력은 TARGET의 `tx_id,demo_value`, 출력은 `tx_id,p_laundering` 또는 `tx_id,p_0,...,p_8`이다. 라벨·패턴 대응표를 읽지 않는다. 이진 값은 [0,1) 균등 난수, 유형 값은 9개 균등 난수를 합계1로 정규화한다. 거래 ID·모델 종류·버전별 seed로 재시도·순서·분할에 무관한 값을 만든다. 탐지 성능을 의미하지 않는다.
+- 새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 추론 서버가 재료에서 피처·그래프를 만든다), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(팀원 ExtraTrees S14-train, 6유형)이다. 이진 모델을 바인딩한 실행은 의심 기준을 모델 권장값 0.194997844로 기록한다. 테스트용 시연 변환기 `demo-random-v1/demo-input-v1`의 입력은 TARGET의 `tx_id,demo_value` 또는 Alert의 `alert_key`, 출력은 `tx_id,p_laundering` 또는 `alert_key`와 6유형 열이다. 라벨·패턴 대응표를 읽지 않는다. 이진 값은 [0,1) 균등 난수, 유형 값은 6개 균등 난수를 합계1로 정규화한다. 거래·Alert ID·모델 종류·버전별 seed로 재시도·순서·분할에 무관한 값을 만든다. 탐지 성능을 의미하지 않는다.
 
 ### 1.4 원장 CSV와 적재
 
@@ -105,42 +105,41 @@
 
 ### 2.1 실행·산출물 경계
 
-BINARY는 고정 TARGET 전체, TYPE은 BINARY 결과가 의심(`p_laundering>=analysis.jobs.threshold_value`, 의심 판정과 같은 값)인 TARGET만 대상으로 하는 별도 요청이다. TYPE 요청은 BINARY 결과를 수집한 뒤 만든다. 의심 TARGET이 없으면 TYPE 요청 없이 끝난다. 요청·상태 API는 `PUT/GET /api/v1/inference-requests/{requestId}/rounds/{round}`이며 전용 Bearer 토큰을 사용한다. 직원 세션 API와 구분한다.
+BINARY는 고정 TARGET 전체를 거래별로, ALERT_TYPE은 ALERTS가 준비한 Alert 계획을 Alert별로 판정하는 별도 요청이다. ALERT_TYPE 요청은 ALERTS 뒤 ALERT_TYPES 단계에서 만들며, 입력은 Alert마다 핵심 거래(SEED·CONNECTION)이고 모델은 그 소유주들의 판정일 앞 60일 거래를 추론 서버의 원장 사본에서 읽는다. 핵심 거래가 있는 Alert가 없으면 요청 없이 끝난다. 유형 결과를 받지 못하면 공개하지 않고 같은 밤 안에 자동 재시도하며, 끝내 실패하면 작업이 FAILED이고 resume은 ALERT_TYPES부터 다시 한다. 요청·상태 API는 `PUT/GET /api/v1/inference-requests/{requestId}/rounds/{round}`이며 전용 Bearer 토큰을 사용한다. 직원 세션 API와 구분한다.
 
-입력·결과는 `requests|results/{jobId}/{BINARY|TYPE}/{requestId}/` 아래에서 manifest·Parquet·결과 표식을 사용한다. 요청 ID·run·회차·모델/피처 버전, 행 수·정확한 tx_id 집합·파일 크기·SHA-256·유한 확률을 검증한다. 원격 COMPLETED만으로 분석을 공개하지 않는다. 구체적인 전송·프로세스 계약은 [worker 문서](worker/README.md), [게시](worker/inference/model_publication.py), [수집](worker/scores/result_collection.py), [추론 서버](../inference-server/README.md)를 따른다.
+입력·결과는 `requests|results/{jobId}/{BINARY|ALERT_TYPE}/{requestId}/` 아래에서 manifest·Parquet·결과 표식을 사용한다. 요청 ID·run·회차·모델/피처 버전, 행 수·정확한 tx_id·alert_key 집합·파일 크기·SHA-256·유한 확률을 검증한다. 원격 COMPLETED만으로 분석을 공개하지 않는다. 구체적인 전송·프로세스 계약은 [worker 문서](worker/README.md), [게시](worker/inference/model_publication.py), [수집](worker/scores/result_collection.py), [추론 서버](../inference-server/README.md)를 따른다.
 
-현재 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 결과 p_laundering), 유형 모델은 `demo-random-v1/demo-input-v1` 시연용(결정적 난수, 결과 p_0~p_8)이다. 버전 선택은 [등록표](worker/models/registry.py), 모델 실행은 추론 서버 `models/`에 있다. 파일 운반과 모델 추론 품질을 동일시하지 않는다.
+현재 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 결과 p_laundering), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(결과 alert_key와 6유형 확률, 합계1)이다. 버전 선택은 [등록표](worker/models/registry.py), 모델 실행은 추론 서버 `models/`에 있다. 파일 운반과 모델 추론 품질을 동일시하지 않는다.
 
 ### 2.2 점수의 의미
 
 - 점수는 (run_id,tx_id)로 저장하며 TARGET만 해당 run에서 채점한다. CONTEXT는 고정한 과거 점수를 사용하거나 미채점으로 남는다. 분석 전체 완료 전에는 현재 점수로 공개하지 않는다.
-- launderingScore=p_laundering, typeClass=argmax(p_0..p_8), typeScore=해당 값. 동점은 작은 코드다.
+- launderingScore=p_laundering. 거래에는 유형이 없다. 유형은 Alert에 붙는다(§2.3).
 - isSuspicious는 해당 실행에 동결된 threshold_value 이상인지다. 원장 최신 조회는 analysis.current_scores를 사용한다. 의심 거래 API의 jobId/analysisDate는 해당 완료 분석 결과를 선택한다.
 - scorePercentile은 같은 실행에서 `100 × percent_rank(p_laundering)`. 동점은 최저 공동 순위이며 단일/전부 동점은0이다. thresholdRatio는 점수/임계값이다.
-- typeCandidates는 상위 두 확률 차이가 app.type.ambiguity-delta(기본0.10) 미만이면2개, 아니면1개다.
-- agreement는 STRONG(이진 의심·패턴 있음), ATYPICAL(이진 의심·코드0), PATTERN_ONLY(이진 정상·패턴 있음), WEAK(이진 정상·코드0). 미분석은 여기에 넣지 않는다. 유형 모델은 의심 거래만 판정하므로 이진 정상 거래는 유형이 없어 모두 WEAK이고 PATTERN_ONLY는 0이다.
 
-### 2.3 유형 코드
+### 2.3 Alert 유형
 
-| 코드 | 의심 거래 API 이름 | 원장·조사 유형 이름 |
+Alert 유형 모델은 Alert 하나에 6유형 확률을 준다. 화면과 API는 확률만 그대로 보여 주며, 확신이 낮다는 표시나 기준값은 두지 않는다.
+
+| 코드(모델 순서) | 화면 이름 | AI 요약 이름 |
 |---|---|---|
-| 0 | NON_PATTERN | NON_PATTERN |
-| 1 | FAN-OUT | Fan-out |
-| 2 | FAN-IN | Fan-in |
-| 3 | G-SCATTER | Gather-scatter |
-| 4 | S-GATHER | Scatter-gather |
-| 5 | CYCLE | Cycle |
-| 6 | RANDOM | Random |
-| 7 | BIPARTITE | Bipartite |
-| 8 | STACK | Stack |
+| FAN_OUT | Fan-out | 분산 송금 |
+| FAN_IN | Fan-in | 집중 수취 |
+| CYCLE | Cycle | 순환 거래 |
+| SCATTER_GATHER | Scatter-gather | 뿌려서 모으기 |
+| GATHER_SCATTER | Gather-scatter | 모아서 뿌리기 |
+| RANDOM | Random | 무작위 경로 |
 
-코드0은 패턴 없음이며 이진 정상/직원 NORMAL 판정과 다르다. 이름 문자열을 숫자 코드나 직원 판정 대신 사용하지 않는다.
+- 저장: 판정한 Alert 근거 버전(`review.alert_versions.type_*`)과 현재 Alert(`review.alerts.type_*`)에 가장 높은 유형 코드, 그 확률, 6유형 확률 전체, 모델 버전을 둔다. 동점은 위 표에서 앞선 유형이다. 거래 점수 표(`analysis.scores`)에는 이진 결과만 있다.
+- API 모양 `alertType`: `{code, probability, probabilities, status}` 또는 null(판정한 적 없음). probabilities는 위 표 순서의 6개 키 객체다. status는 JUDGED 판정 끝, PENDING 재판정 대기, RUNNING 재판정 중, FAILED 재판정 실패(앞의 유형을 그대로 둔다)다.
+- 근거 버전이 핵심 거래를 잃어 유형이 없으면 앞의 유형을 그대로 둔다.
 
 ### 2.4 의심 거래 조회
 
-`GET /api/v1/suspicious-transactions`: page,size,jobId,analysisDate,typeClass,minScore,bankId,sort. bankId는 송신 또는 수신 은행이다. sort는 launderingScore 또는 txId의 asc/desc이며 기본 launderingScore,desc·동률 txId,asc다.
+`GET /api/v1/suspicious-transactions`: page,size,jobId,analysisDate,minScore,bankId,sort. bankId는 송신 또는 수신 은행이다. sort는 launderingScore 또는 txId의 asc/desc이며 기본 launderingScore,desc·동률 txId,asc다.
 
-행은 `txId,txAt,fromBank,fromAccount,toBank,toAccount,amountReceived,receivingCurrency,amountPaid,paymentCurrency,amountUsd,paymentFormat,launderingScore,scorePercentile,thresholdRatio,isSuspicious,typeClass,typeName,typeScore,typeCandidates,agreement,jobId`다. 계좌는 가명 UUID다. 이 응답을 Alert의 동결 transactions와 동일 DTO로 가정하지 않는다.
+행은 `txId,txAt,fromBank,fromAccount,toBank,toAccount,amountReceived,receivingCurrency,amountPaid,paymentCurrency,amountUsd,paymentFormat,launderingScore,scorePercentile,thresholdRatio,isSuspicious,jobId`다. 거래 행에는 유형이 없다. 계좌는 가명 UUID다. 이 응답을 Alert의 동결 transactions와 동일 DTO로 가정하지 않는다.
 
 ## 3. Alert 생성·생애주기·근거 조회
 
@@ -246,8 +245,8 @@ FE는 동일 출처(`/api/...`)로 쿠키를 유지하여 호출한다. `X-Demo-
 |---|---|
 | pipeline.detection | `{received,analyzed,suspicious,deliveryDates}`. 오늘 분석 대상 거래일의 수신/통합 수, 그중 오늘 완료된 최신 유효 점수가 있는 거래, 그중 이진 의심 수. deliveryDates는 YYYY-MM-DD 배열. 선택기간 무관 |
 | pipeline.pendingReports | deliveryDates에 속한, 적재 완료되지 않은 원장 업로드 수(만료 제외). 선택기간 무관 |
-| pipeline.agreements | `[{agreement,count}]`. STRONG/ATYPICAL/PATTERN_ONLY/WEAK, 최신 유효 점수의 탐지 업무일이 선택기간 안인 거래. 미분석 제외 |
-| pipeline.types | `[{type,count}]`. 위 기간의 이진 의심 거래의 유형별 수. Alert 개수가 아님 |
+| pipeline.agreements | `[{agreement,count}]`. SUSPICIOUS 모델 의심/NORMAL 모델 정상, 최신 유효 점수의 탐지 업무일이 선택기간 안인 거래. 미분석 제외 |
+| pipeline.types | `[{type,count}]`. 선택기간에 만들어진 공개 Alert의 현재 유형 코드별 수(유형 없는 Alert 제외). 많은 순 |
 | investigation.personal | `{pending,aged,closed}`. 본인 현재 OPEN, 배정 후 정확히72시간 이상 OPEN, 본인 담당이며 본인이 기간 내 종결한 사건 |
 | investigation.institution | `{alerts,episodes,aged,today,yesterday}`. 현재OPEN Alert/Episode, 전체OPEN 중72시간 이상, 오늘/어제 생성 Alert |
 | investigation.openAlertsAgedOver3Days | OPEN Alert만 배정 후72시간 이상. 기간 무관 |
@@ -260,10 +259,10 @@ FE는 동일 출처(`/api/...`)로 쿠키를 유지하여 호출한다. `X-Demo-
 지표 불변식:
 - dailyAlertStatus.pending은 Episode 소속 없는 OPEN Alert, inProgress는 OPEN Episode 소속, done은 직접 종결 또는 CLOSED Episode 소속이다. 각 날짜 상태의 합은 같은 날짜 daily.incoming과 같다. 근거 버전·거래·Episode 수를 세지 않는다.
 - daily.completed는 종결일 기준이며 같은 날 생성된 사건의 종결만 세지 않는다. 상태 차트는 과거 시점의 판정 이력을 복원한 것이 아니라 마지막 공개 집계의 현재 상태다.
-- STRONG=이진 의심+패턴 있음, ATYPICAL=이진 의심+패턴 없음, PATTERN_ONLY=이진 정상+패턴 있음, WEAK=이진 정상+패턴 없음. 유형0은 패턴 없음. agreements 합이 분모이고0이면 데이터 없음이다. 누락 범주를 표시할 때0으로 채울 수 있다.
+- agreements 합이 분모이고0이면 데이터 없음이다. 누락 범주를 표시할 때0으로 채울 수 있다.
 - PIPELINE은 거래/모델·대상 거래일·업로드 집계를 같은 스냅샷에서 갱신한다. INVESTIGATION은 별도로 공개한다. 두 영역의 원본 반영 시각이 동일하다는 보장은 없다. 조회 중 원본 거래/점수/큰 근거 JSON 재계산은 하지 않지만, 준비된 집계의 선택기간 합산과 업무시각/72시간 조건 계산은 수행한다.
 
-`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners,linkedSuspicious}]`(linkedSuspicious는 그날 의심 거래 중 공개된 Alert의 현재 조사 대상 거래인 수, 요청 때 Alert 근거 거래에서 바로 센다), `types[{type,count}]`(type은 유형 이름), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
+`GET /api/v1/dashboard/transaction-days?from&to`(로그인 필수): 거래일 기준 화면용 집계. `days[{date,total,suspicious,newAccounts,newOwners,linkedSuspicious}]`(linkedSuspicious는 그날 의심 거래 중 공개된 Alert의 현재 조사 대상 거래인 수, 요청 때 Alert 근거 거래에서 바로 센다), `types[{type,count}]`(위 pipeline.types와 같은 Alert 유형 코드별 수), `hours[{hour,total,suspicious}]`, `scores[{scorePct,count}]`. `ops.dashboard_model_counts`와 `dashboard_tx_hours`·`dashboard_score_points`·`dashboard_first_seen`을 읽는다.
 
 ### 분리된 목록
 
@@ -337,9 +336,6 @@ GET /api/v1/ledger/transactions?from=2023-09-01&to=2023-09-10&account={accountId
 | paymentFormat | string, 결제 수단 |
 | launderingScore, threshold | number 또는 null, 이진 점수·해당 분석 임계값 |
 | isSuspicious | boolean 또는 null. 미분석은 null이며 false로 바꾸지 않음 |
-| typeClass | number0~8 또는 null, 패턴 최다 확률 코드. 유형 모델은 의심 거래만 판정하므로 미분석·이진 정상 거래는 null |
-| typeName | string, 점수 있을 때 제공. 코드0은 NON_PATTERN. 미분석에서는 키가 없을 수 있음 |
-| probabilities | 9개 원소 배열, 코드0~8 순서. 미분석·이진 정상 거래는 null 원소 배열이며0점 배열이 아님 |
 | judgement | SUSPICIOUS / NORMAL / UNANALYZED |
 
 최신 유효 점수는 완료된 분석/유효 run 기준이며 미완료 결과를 노출하지 않는다. 적재된 원장의 정상·의심·미분석을 모두 조회한다.
@@ -364,7 +360,7 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 | POST /api/v1/review/cases/{caseId}/read | 담당자가 처음 열면 `read_at` 기록(열람 전 → 처리 전). 담당자가 아니면 변화 없음 |
 | POST /api/v1/review/cases/{caseId}/start | 담당자만. Alert를 처리 중으로 바꾼다 |
 | POST /api/v1/review/cases/{caseId}/judgment | `{verdict:NORMAL/SUSPICIOUS,reasonCategory:pattern/rule/normal-business/etc,evidence,observations,rationale}`. rationale 필수, evidence·observations 선택. 담당자만, Alert는 처리 중이어야 한다. 유효한 판정은 사건당 하나이며 저장과 함께 CLOSED(재검토로 다시 열린 사건은 새로 판정한다). 응답 `{id:"J-yyMMdd-NNNNNN",...}` |
-| POST /api/v1/review/cases/{caseId}/transaction-edits | Alert만. `{txIds,targetAlertId,reason}`. targetAlertId가 null이면 제외, 있으면 그 OPEN Alert로 이동. STAFF는 본인 담당(대상 포함), ADMIN은 모든 OPEN Alert. 원래 Alert로 되돌리면 기록을 지운다 |
+| POST /api/v1/review/cases/{caseId}/transaction-edits | Alert만. `{txIds,targetAlertId,reason}`. targetAlertId가 null이면 제외, 있으면 그 OPEN Alert로 이동. STAFF는 본인 담당(대상 포함), ADMIN은 모든 OPEN Alert. 원래 Alert로 되돌리면 기록을 지운다. 구성이 바뀐 Alert(빼면 1건, 옮기면 2건)는 유형 재판정 대기가 된다(아래) |
 | POST /api/v1/review/episodes | `{alertIds,reason,episodeId}`. 본인 담당 OPEN·미판정·미편입 Alert 2건 이상. episodeId는 board의 `nextEpisodeId`(선택) |
 | POST /api/v1/review/episodes/{episodeId}/alerts | `{alertIds,reason}`. OPEN Episode에 Alert 편입 |
 | POST /api/v1/review/episodes/{episodeId}/unlink | `{alertIds,reason}`. Episode 담당자만. 남는 Alert가 2건 미만이면 Episode를 해체(DISSOLVED)하고 Alert를 다시 연다 |
@@ -375,7 +371,9 @@ alertIds는 원본 alertId, episodeIds는 kind=EPISODE인 caseId다. Alert caseI
 | GET /api/v1/review/account-nodes | ids=가명 계좌 ID 목록. `[{id,ownerId,ownerName,ownerEntityType,bankId}]`. 원문 이름·계좌번호 제외 |
 | GET /api/v1/review/payment-formats | 원장에 존재하는 결제 수단 목록 |
 
-board의 사건 행은 `caseId,kind,status,outcome,assigneeId,assigneeName,assigneeUsername,dueOn,createdAt,assignedAt,closedAt,ageDays,readAt,reviewStartedAt,episodeId(Alert)/linkedAlertIds·links(Episode),pendingCount,sourceAlertIds,primaryTypes,summary,members,judgment,edits`다. Episode의 links는 Alert 연결 기록 `[{action(TRANSFER/UNLINK/DISSOLVE),alertIds,reason,actor,at}]`이며 오래된 것부터 담는다. 첫 TRANSFER의 reason이 Episode를 만든 사유다. 현재 거래는 뷰 `review.current_members`(공개 버전 거래 − `alert_tx_edits` + 옮겨 온 거래)로 계산한다. 거래 판정은 사건 판정(Alert 자신 또는 소속 Episode)을 따른다. reason은 4000자 이하다.
+board의 사건 행은 `caseId,kind,status,outcome,assigneeId,assigneeName,assigneeUsername,dueOn,createdAt,assignedAt,closedAt,ageDays,readAt,reviewStartedAt,episodeId(Alert)/linkedAlertIds·links(Episode),pendingCount,sourceAlertIds,alertType(Alert)/alertTypes(Episode),summary,members,judgment,edits`다. alertType은 §2.3 모양, alertTypes는 묶인 Alert마다 `{alertId,type}`(type은 alertType 모양 또는 null, alertId 오름차순)다. Episode의 links는 Alert 연결 기록 `[{action(TRANSFER/UNLINK/DISSOLVE),alertIds,reason,actor,at}]`이며 오래된 것부터 담는다. 첫 TRANSFER의 reason이 Episode를 만든 사유다. 현재 거래는 뷰 `review.current_members`(공개 버전 거래 − `alert_tx_edits` + 옮겨 온 거래)로 계산한다. 거래 판정은 사건 판정(Alert 자신 또는 소속 Episode)을 따른다. reason은 4000자 이하다.
+
+Alert 유형 재판정: 거래를 빼거나 옮기면 구성이 바뀐 Alert만 `review.alerts.type_status`를 PENDING으로 두고 `type_request`를 1 올린다. 편집이 커밋되면 서버가 비동기로 그 Alert들의 현재 핵심 거래(조사 대상 중 빼거나 옮기지 않은 것)와 그 계좌 소유주들의 마지막 핵심 거래 전 62일~2일 뒤 거래를 워커(`worker/alert_type_rejudge_entry.py`)로 보내 밤 분석과 같은 길(S3 입력 → 추론 서버)로 판정한다(RUNNING). 보낼 때의 `type_request`가 그대로일 때만 결과를 저장하고(JUDGED), 그사이 다시 고친 Alert는 대기로 남아 새 구성으로 다시 판정한다. 결과가 없거나 맞지 않으면 FAILED이며 앞의 유형을 그대로 보인다. 핵심 거래가 남지 않은 Alert는 유형을 비운다. 추론 서버 설정(`app.inference.url`)이 없으면 대기로 둔다. 1분마다 대기 건을 다시 확인하고, `app.alert-type.rejudge-timeout`(기본 20분)+5분 넘게 RUNNING인 것은 끊긴 것으로 보고 대기로 되돌린다. 서버 로그에 `Alert type rejudge: alerts=…, outcome=…, elapsedMs=…`로 건수·결과·걸린 시간만 남긴다. 분석 공개 때 빼거나 옮긴 기록이 걸린 OPEN Alert도 대기가 된다.
 
 board의 transactions 행은 `txId,occurredAt,fromAccountId,toAccountId,fromOwnerName,toOwnerName,fromOwnerType,toOwnerType,amountPaid,paymentCurrency,paymentFormat,launderingScore,suspicious`다. fromOwnerType·toOwnerType은 §8의 소유주 유형과 같은 값이다(없으면 null).
 
