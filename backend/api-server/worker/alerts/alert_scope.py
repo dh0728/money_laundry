@@ -44,7 +44,8 @@ WINDOW_SCORES = """WITH """ + _WINDOW_IDS + """
 class Scope:
     """The run's window: input start, seed start, its ledger position and the previous one."""
 
-    def __init__(self, connection, run_id):
+    def __init__(self, connection, run_id, span=SPAN):
+        """``span``: the longest block of the run's policy (default: the default policy's)."""
         self.run_id = run_id
         self.seq, cutoff = connection.execute(
             '''SELECT r.input_seq,b.analysis_cutoff_at FROM analysis.runs r JOIN analysis.jobs b USING(job_id)
@@ -59,7 +60,7 @@ class Scope:
                 (run_id,)).fetchone()[0]
             connection.execute("SELECT set_config('enable_seqscan',%s,true)", (previous,))
         self.start = (earliest or cutoff) - timedelta(days=WINDOW_DAYS)
-        self.seed_start = self.start + SPAN
+        self.seed_start = self.start + span
         self.previous_seq = connection.execute(
             '''SELECT max(input_seq) FROM analysis.runs WHERE status='COMPLETED' AND input_seq<%s''',
             (self.seq,)).fetchone()[0] if self.seq is not None else None

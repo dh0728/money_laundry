@@ -71,6 +71,19 @@ export function caseShortLabel(code) {
   return /^\d+$/.test(serial) ? String(Number(serial)) : String(code);
 }
 
+// 강조 중인 Alert 집합(Set). 비어 있으면 강조가 없고, 겹치는 Alert가 하나라도 있으면 강조 안쪽이다.
+export function withinHighlight(highlight, caseIds) {
+  return !highlight?.size || caseIds.some(id => highlight.has(id));
+}
+
+// 칩을 누를 때마다 그 Alert를 강조 집합에 넣거나 뺀다. 여러 Alert를 함께 강조할 수 있다.
+export function toggleCase(highlight, id) {
+  const next = new Set(highlight);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
 export function caseMembership(groups, transactionIds) {
   const ids = [...transactionIds];
   return groups.filter(group => ids.some(id => group.transactionIds.has(id))).map(group => group.id);

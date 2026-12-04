@@ -249,6 +249,172 @@ class RuleBacktestTests {
         });
   }
 
+  @Test
+  void busy_candidates_are_counted_again_only_when_the_ledger_or_the_limit_changes() {
+    long early = account();
+    fanOut(early, 4, "2023-09-09", 2000);
+    // 72시간 안 같은 방향 거래가 3건을 넘으면 바쁜 계좌다. 후보는 전체 건수가 3건을 넘는 계좌다
+    var strict = new RuleEvaluator(jdbc, 3, 4320);
+    assertThat(counted(strict)).isTrue();
+    assertThat(counted(strict)).as("원장이 그대로면 다시 세지 않는다").isFalse();
+    assertThat(sendingCandidates()).containsExactly(early);
+
+    long late = account();
+    fanOut(late, 4, "2023-09-10", 2000);
+    assertThat(counted(strict)).as("원장에 거래가 늘었다").isTrue();
+    assertThat(sendingCandidates()).containsExactlyInAnyOrder(early, late);
+
+    var loose = new RuleEvaluator(jdbc, 10, 4320);
+    assertThat(counted(loose)).as("기준 건수가 바뀌었다").isTrue();
+    assertThat(sendingCandidates()).isEmpty();
+
+    // busy 는 후보가 지금 기준의 것이 아니면 스스로 다시 센다
+    tx.executeWithoutResult(
+        s -> {
+          strict.begin();
+          assertThat(strict.busy(null)).containsExactlyInAnyOrder(early, late);
+        });
+    assertThat(sendingCandidates()).containsExactlyInAnyOrder(early, late);
+    // 기준을 0 으로 두면 바쁜 계좌를 두지 않으므로 후보도 세지 않는다
+    assertThat(counted(new RuleEvaluator(jdbc, 0, 4320))).isFalse();
+  }
+
+  /** 후보를 맞춰 두게 하고, 다시 셌는지를 돌려준다. */
+  private boolean counted(RuleEvaluator engine) {
+    return Boolean.TRUE.equals(tx.execute(s -> engine.candidates()));
+  }
+
+  private List<Long> sendingCandidates() {
+    return jdbc.queryForList(
+        "select account_id from rules.busy_candidates where side = 0 order by account_id",
+        Long.class);
+  }
+
+  @Test
+  void busy_accounts_match_window_counts_over_the_whole_ledger() {
+    // 바쁜 계좌는 건수가 기준을 넘는 계좌만 추려 구간 합을 구한다. 원장 전체로 구간 합을 구한 것과 같아야 한다.
+    var random = new Random(7);
+    var accounts = new ArrayList<Long>();
+    for (int i = 0; i < 12; i++) accounts.add(account());
+    for (int i = 0; i < 400; i++) {
+      // 앞쪽 계좌에 거래가 몰린다. 자기 자신에게 보낸 거래와 같은 분의 거래도 섞인다
+      long from = accounts.get((int) (12 * Math.pow(random.nextDouble(), 3)));
+      long to = accounts.get((int) (12 * Math.pow(random.nextDouble(), 2)));
+      String at =
+          "2023-09-%02d %02d:%02d+09"
+              .formatted(8 + random.nextInt(6), random.nextInt(24), random.nextInt(60));
+      pay(from, to, at, 100);
+    }
+    int busyCases = 0;
+    for (int max : List.of(1, 5, 15, 40))
+      for (int window : List.of(1, 60, 1440, 4320))
+        for (String until : Arrays.asList("2023-09-09", "2023-09-11", null)) {
+          var expected = busyOverWholeLedger(max, window, until);
+          if (!expected.isEmpty()) busyCases++;
+          var engine = new RuleEvaluator(jdbc, max, window);
+          tx.executeWithoutResult(
+              s -> {
+                engine.begin();
+                assertThat(engine.busy(null, until))
+                    .as("기준 %d건 / %d분 / %s 까지", max, window, until)
+                    .isEqualTo(expected);
+              });
+        }
+    // 바쁜 계좌가 하나도 안 나오는 원장이면 비교가 의미 없다
+    assertThat(busyCases).isGreaterThan(10);
+  }
+
+  /** 고치기 전의 계산. 원장 전체에서 분마다 건수를 세고 계좌 · 방향별 구간 합을 구한다. */
+  private List<Long> busyOverWholeLedger(int max, int window, String until) {
+    String upTo = until == null ? "" : " and business_date <= '" + until + "'::date";
+    return jdbc.queryForList(
+        """
+        select distinct account_id from (
+          select account_id,
+                 sum(n) over (partition by account_id, side order by at
+                              range between interval '%1$d minutes' preceding and current row) as total
+          from (
+            select from_account_id as account_id, 0 as side, date_trunc('minute', occurred_at) as at, count(*) as n
+            from ledger.transactions
+            where from_account_id <> to_account_id%2$s
+            group by from_account_id, date_trunc('minute', occurred_at)
+            union all
+            select to_account_id, 1, date_trunc('minute', occurred_at), count(*)
+            from ledger.transactions
+            where from_account_id <> to_account_id%2$s
+            group by to_account_id, date_trunc('minute', occurred_at)
+          ) per_minute
+        ) windowed
+        where total > %3$d
+        order by account_id
+        """
+            .formatted(window - 1, upTo, max),
+        Long.class);
+  }
+
+  @Test
+  void filtered_transactions_match_the_first_pair_check_over_the_whole_ledger() {
+    // 처음 거래하는 상대는 쌍마다의 첫 거래 시각을 한 번에 구해 가린다. 거래마다 더 이른 거래를 찾아 가린 것과 같아야 한다.
+    var random = new Random(11);
+    var accounts = new ArrayList<Long>();
+    for (int i = 0; i < 12; i++) accounts.add(account());
+    for (int i = 0; i < 400; i++) {
+      // 계좌가 적어 같은 쌍이 되풀이되고, 시각이 성겨 같은 쌍 · 같은 시각의 거래도 생긴다. 자기 송금과 금액 미달도 섞인다
+      long from = accounts.get(random.nextInt(12));
+      long to = accounts.get(random.nextInt(12));
+      String at = "2023-09-%02d %02d:00+09".formatted(8 + random.nextInt(6), 6 * random.nextInt(4));
+      pay(from, to, at, random.nextBoolean() ? 2000 : 500);
+    }
+    var definition = catalog.defaults("FAN_OUT"); // 처음 거래하는 상대 AND 건당 ≥ 1,000 USD
+    int cases = 0;
+    for (int window : List.of(0, 60, 1440, 10080))
+      for (var days :
+          List.of(
+              List.of("2023-09-01", "2023-09-30"),
+              List.of("2023-09-10", "2023-09-11"),
+              List.of("2023-09-13", "2023-09-13"),
+              List.of("2023-10-01", "2023-10-02"))) { // 마지막은 거래가 없는 날: 한 건도 남지 않는다
+        definition.put("windowMinutes", window);
+        var expected = firstPairOverWholeLedger(window, days.get(0), days.get(1));
+        if (!expected.isEmpty()) cases++;
+        tx.executeWithoutResult(
+            s -> {
+              evaluator.begin();
+              evaluator.busy(null);
+              evaluator.filtered(definition, days.get(0), days.get(1));
+              assertThat(jdbc.queryForList("select tx_id from rule_ftx order by tx_id", Long.class))
+                  .as("기간 %d분 / %s ~ %s", window, days.get(0), days.get(1))
+                  .isEqualTo(expected);
+            });
+      }
+    // 남는 거래가 하나도 없는 원장이면 비교가 의미 없다
+    assertThat(cases).isGreaterThan(8);
+  }
+
+  /** 고치기 전의 세는 거래 거르기: 검사 날짜를 거래 기준일로 찾고, 거래마다 같은 쌍의 더 이른 거래가 있는지 본다. */
+  private List<Long> firstPairOverWholeLedger(int window, String from, String to) {
+    return jdbc.queryForList(
+        """
+        with bounds as (
+          select min(occurred_at) - make_interval(mins => %d) - interval '1 minute' as lo,
+                 max(occurred_at) + interval '1 minute' as hi
+          from ledger.transactions
+          where business_date between '%s'::date and '%s'::date
+        )
+        select t.tx_id
+        from ledger.transactions t, bounds b
+        where t.from_account_id <> t.to_account_id
+          and t.occurred_at >= b.lo and t.occurred_at < b.hi
+          and t.amount_usd >= 1000
+          and not exists (select 1 from ledger.transactions p
+            where p.from_account_id = t.from_account_id and p.to_account_id = t.to_account_id
+              and (p.occurred_at, p.tx_id) < (t.occurred_at, t.tx_id))
+        order by t.tx_id
+        """
+            .formatted(window, from, to),
+        Long.class);
+  }
+
   // ---- 백테스트 API ----
 
   void login(String username) throws Exception {

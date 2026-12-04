@@ -152,7 +152,8 @@ it('끝난 백테스트의 값 변화 표, 검사 범위, 사례, 알아 둘 것
   expect(historyTable.closest('.screen-panel')).toBeNull();
   expect(history.getAllByRole('columnheader').map(cell => cell.textContent))
     .toEqual(['버전', '상태', '비교 기준', '검사 기간', '검사한 거래', '요청자', '요청 시각']);
-  expect(history.getByRole('button', { name: '다운로드' })).toBeInTheDocument();
+  // 조회 도구는 화면이 그려진 뒤 맞춰서 드러나므로 버튼이 보일 때까지 기다린다(느린 CI에서 먼저 찾아 실패했다).
+  expect(await history.findByRole('button', { name: '다운로드' })).toBeInTheDocument();
   const currentRun = history.getByRole('button', { name: /v2 · 완료 · 운영 v1 과 비교/ });
   expect(currentRun).toHaveAttribute('aria-pressed', 'true');
   const currentRunRow = within(currentRun.closest('tr'));

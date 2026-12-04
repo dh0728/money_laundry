@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import ForceGraph2D from 'react-force-graph-2d';
 import { configureDevAccountForces, seedComponentPositions } from './0.24.0/force-layout';
 import { contextOnly, graphRiskBand, graphVerdict, graphVerdictLabels, transactionRoleLabels } from '../investigation/case-graph-scope';
-import { caseMembership, caseShapePoints, caseShortLabel, flowMarkers } from './graph-case-groups';
+import { caseMembership, caseShapePoints, caseShortLabel, flowMarkers, withinHighlight } from './graph-case-groups';
 import { GraphZoomControls } from './preview-graph-controls';
 import { readGraphCanvasPulse, readGraphFlowMarkers } from '../../components/charts/charts/graph-flow-pulse';
 import { readCanvasColors, readChartNumber } from '../../components/charts/chart-design-values';
@@ -103,17 +103,17 @@ function graphGeometry(coords, visible, groups, colors, selection, highlight, po
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return [];
     const caseIds = caseMembership(groups, node.codes);
     const shared = caseIds.length > 1;
-    const dimmed = highlight && !caseIds.includes(highlight);
+    const dimmed = !withinHighlight(highlight, caseIds);
     const label = [node.id, ownerView && `계좌 ${node.accounts.size}개`, shared && `(${caseIds.map(caseShortLabel).join(', ')})`].filter(Boolean).join(' ');
     const tone = dimmed ? colors.dimmed : colors[graphRiskBand(node.peakScore)];
     const hollow = contextOnly(node);
     return [{ id: node.id, ...point(position.x, position.y), r: renderedRadius(node, zoom) * unit, caseIds,
       fill: hollow ? colors.axisFill : tone, outline: hollow ? tone : undefined, outlineWidth: 2.5 * edgeUnit,
       // 여러 Alert가 함께 쓰는 계좌는 Alert 색을 나눈 고리와 '공유 N' 배지로 표시한다.
-      ring: shared ? caseIds.map(id => highlight && highlight !== id ? colors.dimmed : colors[id]) : undefined,
+      ring: shared ? caseIds.map(id => withinHighlight(highlight, [id]) ? colors[id] : colors.dimmed) : undefined,
       badge: shared ? `공유 ${caseIds.length}` : undefined, badgeFill: colors.ink, badgeInk: colors.axisFill,
       stroke: selection?.has(node.id) ? colors.accent : undefined,
-      text: visible.nodes.length <= 25 || selection?.has(node.id) || caseIds.includes(highlight) ? label : undefined,
+      text: visible.nodes.length <= 25 || selection?.has(node.id) || (highlight?.size && withinHighlight(highlight, caseIds)) ? label : undefined,
       textColor: colors.ink }];
   });
   const byId = new Map(nodes.map(node => [node.id, node]));
@@ -123,7 +123,7 @@ function graphGeometry(coords, visible, groups, colors, selection, highlight, po
     if (!source || !target) return [];
     const caseIds = caseMembership(groups, edge.codes);
     const label = graphVerdictLabels[graphVerdict(edge.verdicts)];
-    const dimmed = highlight && !caseIds.includes(highlight);
+    const dimmed = !withinHighlight(highlight, caseIds);
     const context = contextOnly(edge);
     return [{ id: edge.id, caseIds, ...edgeShape(source, target, directions.has(`${edge.target}>${edge.source}`)),
       stroke: dimmed ? colors.dimmed : colors[graphRiskBand(edge.peakScore)],
@@ -167,7 +167,7 @@ function edgeMarkers(edge, { pixel, design, elapsed, shapes, colors, highlight, 
   const kinds = Math.max(1, edge.caseIds.length);
   const count = Math.max(1, Math.round(length / spacing)) * kinds;
   const shift = elapsed === undefined ? .5 : elapsed * design.speed / Math.max(length / count, 1);
-  const outside = highlight && !edge.caseIds.includes(highlight);
+  const outside = !withinHighlight(highlight, edge.caseIds);
   return flowMarkers(edge.caseIds, length, spacing, shift).map(({ t, caseId }) => {
     const { x, y } = curvePoint(edge.curve, t);
     const fade = (edge.opacity ?? 1) *
@@ -175,7 +175,7 @@ function edgeMarkers(edge, { pixel, design, elapsed, shapes, colors, highlight, 
     if (caseId === undefined) {
       return { x, y, r: design.dotRadius * pixel, fill: colors.ink, opacity: fade * design.dotOpacity * (outside ? .3 : 1) };
     }
-    const dimmed = highlight && caseId !== highlight;
+    const dimmed = !withinHighlight(highlight, [caseId]);
     return { x, y, r: design.markerRadius * pixel, shape: shapes.get(caseId), fill: dimmed ? colors.dimmed : colors[caseId],
       stroke: colors.flowHighlight, strokeWidth: design.outline * pixel, opacity: fade * (dimmed ? .45 : 1) };
   });
