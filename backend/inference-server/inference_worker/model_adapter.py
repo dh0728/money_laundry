@@ -11,7 +11,7 @@ def run_model(inputs, model_kind, *, model_version, feature_version):
 
     inputs maps each input file name (targets, transactions, accounts) to its table; a bare
     table is the targets file alone. With a ledger copy, inputs holds targets and "ledger" (the
-    copy at the run's position). A model that reads the materials defines
+    copy at the run's position) with the request's other own files (alert_transactions). A model that reads the materials defines
     calculate_inputs(inputs, ...); otherwise calculate receives the targets table. A model that
     does not declare USES_LEDGER = True receives the whole frozen input read from the copy.
     """

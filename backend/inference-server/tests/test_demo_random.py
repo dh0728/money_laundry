@@ -7,9 +7,14 @@ import pyarrow.parquet as pq
 from models.demo_random.spec import FEATURE_VERSION, MODEL_VERSION, LEGACY_MODEL_VERSION
 from tests.demo_inputs import build_targets
 from models.demo_random.model import calculate, validate_scores
+from common.score_contract import ALERT_TYPES
 from common.worker_transport import ProtocolError
 
 VERSIONS = dict(model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)
+
+
+def alert_targets(keys):
+    return pa.table({"alert_key": pa.array(sorted(keys), pa.int64())})
 
 
 class DemoCalculatorTests(unittest.TestCase):
@@ -19,29 +24,23 @@ class DemoCalculatorTests(unittest.TestCase):
         binary = calculate(targets, "binary", **VERSIONS)
         self.assertEqual(binary.column("p_laundering").to_pylist(),
                          [0.015, 0.995, 0.005, 0.075])
-        typed = calculate(targets, "type", **VERSIONS)
-        self.assertEqual(typed.column("p_0").to_pylist(), [0.05, 0.6, 0.6, 0.05])
-        self.assertEqual(typed.column("p_7").to_pylist(), [0.05, 0.05, 0.05, 0.6])
-        for kind, scores in [("binary", binary), ("type", typed)]:
-            stream = io.BytesIO()
-            pq.write_table(scores, stream)
-            restored = pq.read_table(io.BytesIO(stream.getvalue()))
-            validate_scores(restored, [100, 99, 1, 2**63 - 1], kind, **VERSIONS)
+        stream = io.BytesIO()
+        pq.write_table(binary, stream)
+        restored = pq.read_table(io.BytesIO(stream.getvalue()))
+        validate_scores(restored, [100, 99, 1, 2**63 - 1], "binary", **VERSIONS)
 
     def test_order_and_repeated_calculation_do_not_change_results(self):
-        targets = build_targets(range(1, 101))
-        reversed_targets = targets.take(pa.array(list(reversed(range(100)))))
-        for kind in ("binary", "type"):
+        for kind, targets in (("binary", build_targets(range(1, 101))), ("alert_type", alert_targets(range(1, 101)))):
+            reversed_targets = targets.take(pa.array(list(reversed(range(100)))))
             first = calculate(targets, kind, **VERSIONS)
             self.assertTrue(first.equals(calculate(reversed_targets, kind, **VERSIONS)))
             self.assertTrue(first.equals(calculate(targets, kind, **VERSIONS)))
             validate_scores(first, range(1, 101), kind, **VERSIONS)
 
     def test_random_scores_are_batch_independent_and_not_modulo_100(self):
-        targets = build_targets([1, 101, 201])
-        for kind in ('binary', 'type'):
-            together = calculate(targets, kind, **VERSIONS)
-            separate = pa.concat_tables([calculate(build_targets([i]), kind, **VERSIONS)
+        for kind, build in (('binary', build_targets), ('alert_type', alert_targets)):
+            together = calculate(build([1, 101, 201]), kind, **VERSIONS)
+            separate = pa.concat_tables([calculate(build([i]), kind, **VERSIONS)
                                          for i in [1, 101, 201]])
             self.assertTrue(together.equals(separate))
             self.assertEqual(len(set(together.column(1).to_pylist())), 3)
@@ -49,6 +48,12 @@ class DemoCalculatorTests(unittest.TestCase):
             pq.write_table(together, stream)
             validate_scores(pq.read_table(io.BytesIO(stream.getvalue())),
                             [1, 101, 201], kind, **VERSIONS)
+
+    def test_alert_types_are_the_six_type_codes(self):
+        scores = calculate(alert_targets([5]), "alert_type", **VERSIONS)
+        self.assertEqual(scores.column_names, ["alert_key", *ALERT_TYPES])
+        with self.assertRaises(ProtocolError):
+            calculate(build_targets([5]), "alert_type", **VERSIONS)
 
     def test_raw_columns_wrong_values_and_input_types_rejected(self):
         targets = build_targets([1, 2])
@@ -81,14 +86,14 @@ class DemoCalculatorTests(unittest.TestCase):
                                 [1], "binary", **VERSIONS)
 
     def test_type_sum_tolerance(self):
-        scores = calculate(build_targets([1]), "type", **VERSIONS)
+        scores = calculate(alert_targets([1]), "alert_type", **VERSIONS)
         for delta, accepted in [(5e-10, True), (2e-9, False), (0.1, False)]:
-            altered = scores.set_column(1, "p_0", pa.array([scores["p_0"][0].as_py() + delta]))
+            altered = scores.set_column(1, "FAN_OUT", pa.array([scores["FAN_OUT"][0].as_py() + delta]))
             if accepted:
-                validate_scores(altered, [1], "type", **VERSIONS)
+                validate_scores(altered, [1], "alert_type", **VERSIONS)
             else:
                 with self.assertRaises(ProtocolError):
-                    validate_scores(altered, [1], "type", **VERSIONS)
+                    validate_scores(altered, [1], "alert_type", **VERSIONS)
 
     def test_version_and_model_mixing_rejected(self):
         targets = build_targets([1])
@@ -102,7 +107,7 @@ class DemoCalculatorTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             calculate(targets, "unknown", **VERSIONS)
         with self.assertRaises(ProtocolError):
-            validate_scores(scores, [1], "type", **VERSIONS)
+            validate_scores(scores, [1], "alert_type", **VERSIONS)
 
 
 if __name__ == "__main__":

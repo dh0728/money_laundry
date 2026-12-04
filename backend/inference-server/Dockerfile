@@ -12,7 +12,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app/inference-server
 COPY requirements.txt requirements-models.txt ./
 # CPU torch for the local demo stack; the shared GPU server installs its own build (README).
-RUN pip install --no-cache-dir -r requirements.txt \
+# libgomp1: OpenMP runtime the LightGBM wheel loads (models/s14_alert_type).
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.10.0 \
     && pip install --no-cache-dir pyg_lib==0.8.0 -f https://data.pyg.org/whl/torch-2.10.0+cpu.html \
     && pip install --no-cache-dir -r requirements-models.txt \
@@ -25,7 +27,7 @@ COPY inference_server.py ./
 COPY inference_worker ./inference_worker
 COPY models ./models
 COPY common ./common
-RUN python -c "import inference_server, inference_worker.inference_compute, models.registry, models.multi_fraudgt_hgb.backend_model.inference, models.multi_fraudgt_hgb.backend_model.preprocessing"
+RUN python -c "import inference_server, inference_worker.inference_compute, models.registry, models.multi_fraudgt_hgb.backend_model.inference, models.multi_fraudgt_hgb.backend_model.preprocessing, models.s14_alert_type.model, lightgbm, sklearn"
 
 USER app:app
 EXPOSE 8090

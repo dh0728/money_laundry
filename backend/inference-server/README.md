@@ -16,7 +16,8 @@
 
 | 이름 | 내용 |
 |---|---|
-| `targets` | 점수를 낼 대상 거래 ID(모델별 열 포함. 시연 모델은 `tx_id, demo_value`, 이진·유형 모델은 `tx_id`) |
+| `targets` | 판정 대상. 이진 모델은 거래 ID(`tx_id`. 시연 모델은 `tx_id, demo_value`), Alert 유형 모델은 Alert 번호(`alert_key`) |
+| `alert_transactions` | Alert 유형 요청에만 있다. Alert별 핵심 거래(`alert_key, tx_id`: 씨앗·연결 거래, 문맥 거래 제외) |
 | `transactions` | 그 실행의 고정 입력 거래 전체(대상+누적 문맥): tx_id, input_role, occurred_at(UTC), 은행·가명 계좌·가명 소유자 ID, 금액(정확한 소수), ISO 통화, 결제 형식 |
 | `accounts` | 등장한 계좌별 은행 ID, 가명 소유자 ID, 엔티티 유형, 은행 국가(없으면 null) |
 
@@ -27,11 +28,13 @@
 추론 서버는 백엔드 고정 입력 장부의 사본을 상태 폴더 `replica/`에 Parquet 조각들로 둔다(`inference_worker/replica.py`). 백엔드는 매일 바뀐 거래만 보내고, 새 거래만 있는 날은 사본에 조각 하나를 더한다. 이미 있는 거래가 바뀌거나 빠진 날은 사본을 조각 하나로 다시 쓴다. 모델은 사본의 잠금 안에서 실행되며, 사본을 읽는 방식은 모델이 정한다(`MODEL_CONTRACT.md`).
 
 - 이진 모델 `multi_fraudgt_hgb`는 사본에서 그날의 고정 입력 전체를 읽어 매 요청 피처를 처음부터 다시 계산한다(누적 상태를 두지 않는다). 요청마다 단계별 시간(재료 변환·모델 로딩·전처리·추론·전체)이 `replica/models/multi_fraudgt_hgb/timings.jsonl`에 한 줄씩 남는다.
+- Alert 유형 모델 `s14_alert_type`은 사본 Parquet에서 판정일마다 필요한 행만 DuckDB로 읽는다(핵심 거래 계좌 소유자들의 60일 거래). 요청마다 판정일별 Alert 수·읽은 거래 수·시간이 `replica/models/s14_alert_type/timings.jsonl`에 남는다.
 - 그 밖의 모델(`USES_LEDGER`를 선언하지 않은 모델)은 지금처럼 그날의 고정 입력 전체(`transactions`, `accounts`)를 사본에서 받는다. 점수는 전체를 보낼 때와 같다.
 
-- 요청의 `replica`: `{"mode": "full"|"delta", "base_seq": 정수, "seq": 정수}`. `seq`는 그 실행의 장부 위치(`analysis.runs.input_seq`)다.
+- 요청의 `replica`: `{"mode": "full"|"delta"|"current", "base_seq": 정수, "seq": 정수, "rows": 정수}`. `seq`는 그 실행의 장부 위치(`analysis.runs.input_seq`)다.
 - `full`(`base_seq` 0): 첫 실행이나 다시 맞출 때. `transactions`·`accounts`가 고정 입력 전체이고 `removed`는 비어 있다. 사본을 통째로 바꾼다.
 - `delta`: `base_seq` 이후 새로 생기거나 바뀐 거래와 그 거래의 계좌, 그 사이 장부에서 빠진 거래 ID(`removed`)만 온다. 사본이 정확히 `base_seq`에 있을 때만 반영하고, 아니면 `REPLICA_MISMATCH`로 끝낸다. 백엔드는 이 답을 받으면 그 모델만 전체 입력을 새 요청으로 다시 보낸다. 같은 실행의 다른 모델이 이미 그 위치를 반영했으면 그대로 쓴다.
+- `current`(`base_seq` = `seq`): 재료 파일 없이 사본이 이미 그 위치에 있을 때만 쓴다. 같은 실행의 이진 요청이 사본을 옮긴 뒤 보내는 Alert 유형 요청이 쓰며, 사본이 다른 위치면 `REPLICA_MISMATCH`로 끝나고 백엔드가 전체 입력으로 다시 보낸다.
 - 사본이 지워지거나 깨져도 다음 요청이 `REPLICA_MISMATCH` → 전체 재전송으로 다시 만든다. 같은 상태 폴더는 한 서버만 쓴다.
 - 디스크: 이진 모델 전처리는 요청마다 임시 폴더(`TMPDIR`, 기본 `/tmp`)에 거래 수에 비례하는 DuckDB 작업 파일을 만들고 끝나면 지운다.
 - 전체 재전송 파일은 누적 이력만큼 크다. 파일당 입력 한도는 `INFERENCE_MAX_INPUT_BYTES`(기본 256MB)로 조정한다.
@@ -40,8 +43,9 @@
 
 | 폴더 | 버전(모델 / 피처) | 쓰는 곳 |
 |---|---|---|
-| `models/demo_random` | `demo-random-v1` / `demo-input-v1` | 유형 모델 자리(시연용 임의 점수) |
+| `models/demo_random` | `demo-random-v1` / `demo-input-v1` | 시연·테스트용 임의 확률(이진, Alert 유형) |
 | `models/multi_fraudgt_hgb` | `multi280_hgb36_v1` / `materials-v1` | 이진 모델. 팀원 Multi-FraudGT(epoch 280) + HGB + 로지스틱 회귀 결합. `backend_model/`·`assets/`·`models/`는 팀원 전달본 그대로(대상을 날짜 대신 ID로 받는 부분만 추가), `model.py`가 재료 → 팀원 입력 표 변환과 대상별 점수를 맡는다. 내용이 완전히 같은 거래는 팀원 전처리가 하나(가장 작은 ID)만 남기고, 나머지는 그 거래의 점수를 받는다. 점수는 같은 묶음(2,048건)의 다른 대상에 따라 달라질 수 있어 묶음 크기·seed는 `spec.py`에 고정. 가중치 무결성은 전달본의 `assets/provenance.json` SHA-256으로 확인 |
+| `models/s14_alert_type` | `et-s14-train-v1` / `alert-ledger-v1` | Alert 유형 모델. 팀원 ExtraTrees S14-train(6유형, 관련도 LightGBM + 326개 피처). `baseline326/`는 전달본 그대로(SHA-256을 `spec.py`로 확인), `model.py`가 Alert별 판정일(최근 핵심 거래의 날)·14일 핵심 거래 최근 64건·60일 원장을 전달본 원장 모드와 같게 만든다. 서비스 장부는 원본 날짜 +364일이라 모델 안에서 364일 당긴다(판정일 한계 2022-08-01~2023-01-29). 결과 열은 `alert_key`와 유형 코드 6개(FAN_OUT, FAN_IN, CYCLE, SCATTER_GATHER, GATHER_SCATTER, RANDOM). Windows에서는 LightGBM이 scikit-learn의 OpenMP를 쓰므로 scikit-learn을 먼저 불러온다. Linux에는 `libgomp1`이 필요하다 |
 
 ## 실행 (공유 추론 서버)
 

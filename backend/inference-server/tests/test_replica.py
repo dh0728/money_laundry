@@ -90,6 +90,17 @@ class ReplicaTests(unittest.TestCase):
         self.assertEqual(self.replica.current(), applied)
         self.assertEqual(self.replica.inputs(targets([4]))["transactions"].column("tx_id").to_pylist(), [1, 4])
 
+    def test_current_uses_only_a_copy_already_at_the_position(self):
+        with self.assertRaises(ReplicaMismatch):
+            self.replica.apply(dict(mode="current", base_seq=5, seq=5, rows=1), {})
+        self.full(5, [(1, "a", "b", "10")], [("a", None), ("b", None)])
+        applied = self.replica.current()
+        self.assertEqual(self.replica.apply(dict(mode="current", base_seq=5, seq=5, rows=1), {}).seq, 5)
+        for wrong in (dict(seq=6, base_seq=6), dict(rows=2)):
+            with self.subTest(wrong), self.assertRaises(ReplicaMismatch):
+                self.replica.apply(dict(dict(mode="current", base_seq=5, seq=5, rows=1), **wrong), {})
+        self.assertEqual(self.replica.current(), applied)
+
     def test_a_result_with_the_wrong_row_count_is_never_installed(self):
         self.full(5, [(1, "a", "b", "10"), (2, "b", "a", "20")], [("a", None), ("b", None)])
         installed = self.replica.current()
