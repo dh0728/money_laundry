@@ -117,7 +117,7 @@ it('Episode 에서는 카드가 어느 Alert 의 것인지 보여 준다', async
 it('걸린 룰이 없거나 읽지 못하면 그렇게 알리고, 사건을 옮기면 다시 읽는다', async () => {
   vi.mocked(fetchCaseRuleHits).mockResolvedValue([]);
   const view = render(<Screen caseId={41} />);
-  expect(await screen.findByText('이 사건의 거래에 걸린 운영 룰이 없습니다.')).toBeInTheDocument();
+  expect(await screen.findByText('적중한 룰 없음')).toBeInTheDocument();
 
   vi.mocked(fetchCaseRuleHits).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'NOT_FOUND', status: 404, code: 'NOT_FOUND', detail: '사건이 없습니다.' }));
   view.rerender(<Screen caseId={42} />);
