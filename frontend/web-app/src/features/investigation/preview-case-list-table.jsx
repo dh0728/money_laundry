@@ -3,7 +3,7 @@ import { FooterPagination } from '../../components/footer-pagination';
 import { createRoot } from 'react-dom/client';
 import { TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { CaseDataTable, RecordIdCell } from './case-table-components';
-import { CaseActorTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStatusLabel, VerdictTag } from '../../components/semantic-tags';
+import { CaseActorTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStatusLabel, SeedSourceTag, VerdictTag } from '../../components/semantic-tags';
 import { currencyColumn, SortableTableHead, tableCount,
   recordRowProps, useTableSelection, useTableSort } from '../../components/workflow-table';
 import { Box, LineBreak, Text } from '@/components/layout-primitives';
@@ -22,6 +22,7 @@ const columns = [
   { name: '기간 · KST', value: row => timesFor(row.related)[0] },
 ];
 const measures = [
+  { name: '연관 후보', value: row => row.candidateCount ?? null },
   { name: '거래 건수', value: row => row.related.length },
   { name: '거래 금액', ...currencyColumn(row => row.amountByCurrency) },
 ];
@@ -82,12 +83,12 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
       </TableRow></TableHeader>
       <TableBody>
         {visibleRows.map(row => {
-          const { code, verdict, pattern, score, status, elapsed, open, related, relatedAccounts, linkedAlerts, amountByCurrency } = row;
+          const { code, verdict, pattern, score, status, elapsed, open, related, relatedAccounts, linkedAlerts, amountByCurrency, candidateCount } = row;
           const totals = Object.entries(amountByCurrency);
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined} {...recordRowProps}>
             <RecordIdCell code={code} />
             <TableCell><PatternTag emphasis="solid">{pattern}</PatternTag></TableCell>
-            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} /><ModelScoreTag score={score} /></Box></TableCell>
+            <TableCell><Box className="semantic-tag-group"><VerdictTag verdict={verdict} /><ModelScoreTag score={score} /><SeedSourceTag origin={row.seedOrigin} /></Box></TableCell>
             <TableCell><CaseActorTag>{caseAssigneeLabel(row)}</CaseActorTag></TableCell>
             <TableCell><ReviewStatusTag status={status} /></TableCell>
             <TableCell>{open ? `${elapsed}일` : '—'}</TableCell>
@@ -97,6 +98,7 @@ export function PreviewCaseTable({ title, rows, episode = false, totalCount = ro
               <TableCell numeric>{linkedAlerts}건</TableCell>
               <TableCell numeric>{relatedAccounts}개</TableCell>
             </>}
+            <TableCell numeric>{Number.isFinite(candidateCount) ? `${candidateCount}건` : '—'}</TableCell>
             <TableCell numeric>{related.length}건</TableCell>
             <TableCell numeric stacked>
               {totals.length ? totals.map(([currency, amount]) => <Text as="span" key={currency}>{number.format(amount)} {currency}</Text>) : '미제공'}

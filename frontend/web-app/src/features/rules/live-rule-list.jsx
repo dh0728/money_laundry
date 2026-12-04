@@ -57,6 +57,8 @@ function RuleTime({ value }) {
 }
 
 const StatusChip = ({ status }) => <StatusTag preset={ruleStatusPresets[status]}>{ruleStatusNames[status]}</StatusTag>;
+/** THEN 이 Alert 생성인 룰 · 버전에 붙인다. 근거로만 표시(기본)는 적지 않는다. */
+const AlertSeedTag = () => <StatusTag preset="running" emphasis="tint">Alert 생성</StatusTag>;
 
 function DraftDelete({ rule, version, onClose, onDeleted }) {
   const dialog = useRef(null);
@@ -167,6 +169,7 @@ function VersionSummary({ label, version, conditions, rowStatus }) {
     <Box className="workflow-rule-detail-tags">
       <StatusTag preset="neutral">{label} · v{version.versionNo}</StatusTag>
       {version.status !== rowStatus && <StatusChip status={version.status} />}
+      {version.definition?.then === 'CREATE_ALERT' && <AlertSeedTag />}
     </Box>
     {conditions && <Text>{conditions}</Text>}
     {note && <Text className="workflow-rule-note">{note}</Text>}
@@ -374,7 +377,7 @@ export function LiveRuleList({ initialRule, registerTableTools, actionsHost }) {
             </TableRowHead>
             <TableCell>{rule.templateName}</TableCell>
             <TableCell>{subjectOf(rule.template) ?? '—'}</TableCell>
-            <TableCell className="workflow-rule-summary">{rule.summary}</TableCell>
+            <TableCell className="workflow-rule-summary">{rule.summary}{rule.then === 'CREATE_ALERT' && <> <AlertSeedTag /></>}</TableCell>
             <TableCell>{rule.hitCount == null ? '—' : countFormat.format(rule.hitCount)}{rule.lastRunFailed && <> <StatusTag preset="caution">실행 실패</StatusTag></>}</TableCell>
             <TableCell>{rule.linkedAlertCount == null ? '—' : countFormat.format(rule.linkedAlertCount)}</TableCell>
             <TableCell>v{rule.versionNo}{rule.workingVersionNo && rule.workingVersionNo !== rule.versionNo ? ` · v${rule.workingVersionNo} ${ruleStatusNames[rule.workingStatus]}` : ''}</TableCell>

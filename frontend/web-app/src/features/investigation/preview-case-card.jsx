@@ -5,7 +5,7 @@ import { Panel } from '../../components/panel';
 import { ActionButton } from '../../components/primary-button';
 import { RecordCard } from '../../components/record-card';
 import MagicBento from '../../components/react-bits/MagicBento';
-import { CaseActorTag, CaseAgeTag, CountTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStates, StatusTag, VerdictTag } from '../../components/semantic-tags';
+import { CaseActorTag, CaseAgeTag, CountTag, ModelScoreTag, PatternTag, ReviewStatusTag, reviewStates, SeedSourceTag, StatusTag, VerdictTag } from '../../components/semantic-tags';
 import { readWorkspaceGap } from '../dashboard/workspace-metrics';
 import './preview-case-card.css';
 import { Box, Heading, Text } from '../../components/layout-primitives';
@@ -117,8 +117,10 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
   const totals = Object.entries(row.amountByCurrency ?? {})
     .map(([currency, value]) => `${amount.format(value)} ${currency}`);
   const verdict = row.verdict;
+  // 열리지 않는 카드에 선택이 있으면 카드 어디를 눌러도 체크박스를 누른 것과 같다.
+  const toggle = !opensRecord && selection && !selection.disabled ? () => selection.onChange(!selection.checked) : undefined;
   return <RecordCard className={`case-glow preview-case-card ${className}`} label={code}
-    selected={selection?.checked} verdict={verdict} drag={drag} opensRecord={opensRecord}>
+    selected={selection?.checked} verdict={verdict} drag={drag} opensRecord={opensRecord} onToggle={toggle}>
     {/* opensRecord가 false면 카드는 눌러도 열리지 않고 코드 글자만 링크처럼 연다. */}
     <CardHeader code={code} selection={selection} showAdd={showAdd} draggableCard={Boolean(drag)} onAction={onAction}
       className={opensRecord ? '' : 'card-header--code-link'} />
@@ -128,6 +130,7 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
         {open && <CaseAgeTag days={elapsed} />}
         {showReviewStatus && <ReviewStatusTag status={status} />}
         <ModelScoreTag score={score} />
+        <SeedSourceTag origin={row.seedOrigin} />
         {showAssignee && <CaseActorTag>{caseAssigneeLabel(row)}</CaseActorTag>}
         {status === '처리 완료' && <CaseCompletionTag completedAt={row.completedAt} />}
       </Box>
@@ -138,6 +141,8 @@ export function PreviewCaseCard({ row, selectedTransaction, className = '', sele
         <Field label="거래 기간"><TransactionPeriod related={related} /></Field>
         <Field label="거래 건수">{related.length}건</Field>
         <Field label="거래 금액">{totals.join(', ') || '—'}</Field>
+        {/* 관련 탭 후보 목록의 카드는 지금 업무와의 공통 근거를 보이므로, 그 카드 자신의 후보 수는 적지 않는다. */}
+        {!sharedEvidence && Number.isFinite(row.candidateCount) && <Field label="연관 후보">{row.candidateCount}건</Field>}
         {isEpisode && (sharedEvidence
           ? <Field label="소속 Alert"><EpisodeAlertSummary codes={row.linkedAlertCodes} complete={row.linkedAlertCodesComplete} /></Field>
           : <Field label="Alert 건수">{row.linkedAlerts}건</Field>)}

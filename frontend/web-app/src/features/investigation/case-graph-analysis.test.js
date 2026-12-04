@@ -110,6 +110,69 @@ describe('case graph analysis', () => {
     }
   });
 
+  it('연관 후보 카드는 어디를 눌러도 비교에 넣고 빼며, 코드 링크는 선택을 바꾸지 않는다', async () => {
+    const row = (index, from, to) => ({ ...transfer(`T-261111-0000000${index}`, account(from, from), account(to, to), 90),
+      timestamp: `2026-11-11 13:0${index}`, method: '계좌이체', currency: 'KRW', amount: 100, status: '처리 전' });
+    const active = { code: 'A-261111-000001', kind: 'Alert', related: [row(1, 'A', 'B')] };
+    const other = { code: 'A-261111-000002', kind: 'Alert', related: [row(2, 'B', 'C')] };
+    const host = document.createElement('div');
+    host.innerHTML = '<div data-case-flow="related" data-lens="pattern"></div><div data-case-evidence="연결 거래"></div><div data-case-accounts></div>';
+    document.body.append(host);
+    const graph = within(host);
+    let cleanup;
+    try {
+      await act(async () => { cleanup = mountCaseGraph(host.children[0], { active, cases: [active, other] }); });
+      const card = graph.getByRole('article', { name: other.code });
+      const check = graph.getByRole('checkbox', { name: `${other.code} 그래프에서 비교` });
+      expect(card).toHaveAttribute('data-card-press', 'select');
+      fireEvent.click(within(card).getByText('공통 근거'));
+      expect(check).toBeChecked();
+      expect(card).toHaveAttribute('data-selected', 'true');
+      fireEvent.click(within(card).getByRole('button', { name: `${other.code} 상세 열기` }));
+      expect(check).toBeChecked();
+      fireEvent.click(card);
+      expect(check).not.toBeChecked();
+      fireEvent.click(check);
+      expect(check).toBeChecked();
+    } finally {
+      await act(async () => { cleanup?.(); });
+      host.remove();
+    }
+  });
+
+  it('연관 후보는 위 검색창에서 ID·탐지 유형·담당자로 찾는다', async () => {
+    const row = (index, from, to) => ({ ...transfer(`T-261111-0000000${index}`, account(from, from), account(to, to), 90),
+      timestamp: `2026-11-11 13:0${index}`, method: '계좌이체', currency: 'KRW', amount: 100, status: '처리 전' });
+    const active = { code: 'A-261111-000001', kind: 'Alert', related: [row(1, 'A', 'B')] };
+    const fan = { code: 'A-261111-000002', kind: 'Alert', pattern: 'Fan-in 80%', assigneeName: '김조사', related: [row(2, 'B', 'C')] };
+    const cycle = { code: 'A-261111-000003', kind: 'Alert', pattern: 'Cycle 70%', assigneeName: '오분석', related: [row(3, 'B', 'D')] };
+    const host = document.createElement('div');
+    host.innerHTML = '<div data-case-flow="related" data-lens="pattern"></div><div data-case-evidence="연결 거래"></div><div data-case-accounts></div>';
+    document.body.append(host);
+    const graph = within(host);
+    const shown = () => graph.queryAllByRole('article').map(card => card.getAttribute('aria-label'));
+    let cleanup;
+    try {
+      await act(async () => { cleanup = mountCaseGraph(host.children[0], { active, cases: [active, fan, cycle] }); });
+      const search = graph.getByRole('searchbox', { name: '후보 검색' });
+      expect(shown()).toEqual([fan.code, cycle.code]);
+      fireEvent.change(search, { target: { value: 'cycle' } });
+      expect(shown()).toEqual([cycle.code]);
+      fireEvent.change(search, { target: { value: '김조사' } });
+      expect(shown()).toEqual([fan.code]);
+      fireEvent.change(search, { target: { value: '000003' } });
+      expect(shown()).toEqual([cycle.code]);
+      fireEvent.change(search, { target: { value: '없는 말' } });
+      expect(shown()).toEqual([]);
+      expect(graph.getByText('조회 조건에 맞는 후보가 없습니다.')).toBeInTheDocument();
+      fireEvent.change(search, { target: { value: '' } });
+      expect(shown()).toEqual([fan.code, cycle.code]);
+    } finally {
+      await act(async () => { cleanup?.(); });
+      host.remove();
+    }
+  });
+
   it('distinguishes score zero, exact thresholds and missing scores', () => {
     expect([undefined, null, -1, 101, 0, 69.99, 70, 89.99, 90, 100].map(graphRiskBand))
       .toEqual(['unknown', 'unknown', 'unknown', 'unknown', 'low', 'low', 'medium', 'medium', 'high', 'high']);

@@ -51,7 +51,7 @@ erDiagram
 | ingest | uploads | 거래 기준일별 원장 파일의 발급·수신·적재 상태, 분석 작업과 독립. 기준일당 적재 완료 하나 |
 | ledger | transactions | 거래 원장·출처 파일(upload_id)·USD 금액 |
 | analysis | jobs, receipts | 분석 상태·고정 수신 목록 |
-| analysis | runs | 실행 세대(입력 위치 input_seq, 적용 cutoff) |
+| analysis | runs | 실행 세대(입력 위치 input_seq, 적용 cutoff). ALERTS 단계에 들어갈 때 고정한 Alert 생성 설정(`alert_setting_id`)과 워커가 읽는 사본(`alert_policy` = `{method,policyVersion,params}`), 룰 일일 실행 뒤에 고정한 룰 씨앗(`rule_seeds` = `{seeds:{거래:[룰 버전]},skippedVersionIds}`) |
 | analysis | stage_results, failures | 단계 완료 체크포인트·실패 이력 |
 | analysis | input_transactions | 실행별 불변 TARGET 거래값 |
 | analysis | input_ledger | 모든 실행이 함께 쓰는 CONTEXT 거래값 장부(바뀔 때만 새 버전) |
@@ -76,7 +76,8 @@ erDiagram
 | rules | events, event_recipients | 룰 변경 기록(만들기·저장·초안 삭제·상태 명령)과 그 일을 알림으로 받는 사람(상태 명령 때 그때의 관리자·담당자·작성자로 적는다) |
 | rules | backtests, backtest_subjects | 백테스트 1회와 대상별 결과. 시연 초기화 때 비운다 |
 | rules | executions, execution_recipients, hits, hit_transactions | 일일 실행(분석 run × 룰 버전), 실패한 실행을 알림으로 받는 사람, 적중(버전 × 대상 × 날짜)과 근거 거래. 시연 초기화 때 비운다 |
-| rules | alert_seeds (뷰) | Alert 생성 룰의 운영 적중의 근거 거래. Alert 생성기가 읽는 유일한 창구 |
+| rules | alert_seeds (뷰) | Alert 생성 룰의 운영 적중의 근거 거래(`run_id`·`tx_id`·`version_id`·적중의 거래 기준일 `hit_date`·적중을 만든 분석의 `input_seq`). Alert 생성이 룰 적중을 읽는 유일한 창구이고, Spring 이 여기서 읽어 분석 run 에 고정한다 |
+| rules | alert_settings | Alert 생성 설정. 씨앗을 Alert 로 묶는 방식(`method`)과 값(`params`), 그 설정으로 만든 Alert 의 근거에 남는 정책 이름(`policy_version`). 초안(`DRAFT`)으로 저장하고 적용하면 `ACTIVE`, 다음 설정이 적용되면 `RETIRED`. `ACTIVE` 는 늘 한 줄, `DRAFT` 는 한 줄까지다. 처음부터 기본값(`block-pin-3`) 줄이 있다. 워커는 이 표를 직접 읽지 않고 분석 run 에 고정된 사본을 읽는다 |
 | rules | risk_bands | 위험 점수 구간(주의·위험 시작점). 가장 최근 줄이 현재 값 |
 | ops | business_clock | 시연 업무 시각 |
 | ops | model_risk_bands | 설정 화면의 모델 점수 위험 구간(주의·위험 시작 점수, 한 행). 화면 표시 기준이며 초기화 대상이 아님 |
@@ -143,6 +144,8 @@ statement trigger는 실제 집계 입력이 바뀐 old/new 날짜 또는 caseId
 초기 스키마는 빈 DB용이다. 구 Flyway 이력이 있는 DB 위에 적용하거나 validate를 끄지 않는다. 테스트 업무 데이터는 초기화하고 직원 계정·비밀번호 해시·은행·환율·외부 암호키를 보존하여 같은 환경 DB에 복원한다. 새 버전 DB를 추가하지 않는다. 실제 초기화·배포는 대상 확인과 코드 검증 후 수행한다.
 
 룰 엔진 스키마는 `V2__rule_engine.sql` 이다. V1 위에 그대로 적용된다(DB 를 다시 만들지 않는다). 예전 `review.rules`·`review.rule_history` 를 지우므로 거기 있던 룰과 이력은 사라지고, `ledger.transactions(from_account_id,to_account_id,occurred_at)` 인덱스를 만들기 때문에 거래가 쌓인 DB 에서는 적용에 시간이 걸린다.
+
+Alert 생성 설정은 `V4__alert_generation_settings.sql` 이다. `rules.alert_settings` 표 하나와 기본값 한 줄을 더하고 기존 표는 건드리지 않는다. 기본값은 워커에 고정돼 있던 정책(`block-pin-3`)과 같은 값이라, 적용해도 Alert 생성 결과는 달라지지 않는다. `V5__alert_setting_on_runs.sql` 은 `analysis.runs` 에 `alert_setting_id`·`alert_policy` 두 열을 더한다. 둘 다 NULL 인 run(이 열이 생기기 전의 run)은 워커가 코드의 기본 정책으로 처리한다. `V6__rule_seeds_on_runs.sql` 은 `analysis.runs` 에 `rule_seeds` 열을 더하고 `rules.alert_seeds` 뷰에 `hit_date`·`input_seq` 두 열을 더한다. `rule_seeds` 가 NULL 인 run 은 룰 씨앗이 없는 것으로 본다.
 
 스키마 분리만으로 원문 접근 차단이 보장되지는 않는다. 원장 적재와 분석 작업의 접속 역할을 분리하고 분석 역할의 private/evaluation 접근 거부를 실제 PostgreSQL에서 검증해야 한다. 외부 추론 서비스에는 DB 자격증명을 전달하지 않는다.
 

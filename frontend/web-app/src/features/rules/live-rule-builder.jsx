@@ -212,6 +212,26 @@ function WherePart({ catalog, template, definition, side, change }) {
   </Part>;
 }
 
+/** THEN 설명. 화면 말투로 적어 두고, 여기 없는 동작은 서버의 설명(note)을 그대로 보인다. */
+const thenNotes = {
+  ATTACH_EVIDENCE: '룰에 적중한 거래가 기존 Alert에 포함되면 그 Alert에 근거로 붙입니다.',
+  CREATE_ALERT: '적중의 근거 거래를 모델이 고른 거래와 함께 Alert 생성의 씨앗으로 씁니다. 묶는 방식은 Alert 생성 설정을 따르고, 다른 씨앗과 이어지지 않는 거래는 근거로만 남습니다.',
+};
+
+/**
+ * THEN 선택지. 서버가 아직 열지 않은 동작과, Alert 생성을 허용하지 않는 템플릿(단건 고액거래)의 Alert 생성은 고르지 못한다.
+ * 서버 검증과 같은 규칙이라, 고를 수 있는 것은 저장도 된다.
+ */
+function thenOptions(catalog, template) {
+  return catalog.then.map(option => {
+    const blocked = option.enabled && option.key === 'CREATE_ALERT' && template.alert?.allowed !== true;
+    return {
+      value: option.key, disabled: !option.enabled || blocked,
+      label: !option.enabled ? `${option.label} (준비 중)` : blocked ? `${option.label} (이 템플릿은 고를 수 없음)` : option.label,
+    };
+  });
+}
+
 function IfThenBlock({ catalog, template, definition, change }) {
   const side = sideOf(template, definition);
   const then = catalog.then.find(option => option.key === definition.then);
@@ -229,8 +249,8 @@ function IfThenBlock({ catalog, template, definition, change }) {
       <Box className="rule-clause-body">
         <Box className="rule-condition">
           <RuleSelect label="적중했을 때" value={definition.then} onChange={key => change(current => changeThen(current, key))}
-            options={catalog.then.map(option => ({ value: option.key, label: option.enabled ? option.label : `${option.label} (준비 중)`, disabled: !option.enabled }))} />
-          <Text as="span" className="rule-unit">{then?.key === 'ATTACH_EVIDENCE' ? '룰에 적중한 거래가 기존 Alert에 포함되면 그 Alert에 근거로 붙입니다.' : then?.note}</Text>
+            options={thenOptions(catalog, template)} />
+          <Text as="span" className="rule-unit">{thenNotes[then?.key] ?? then?.note}</Text>
         </Box>
       </Box>
     </Box>

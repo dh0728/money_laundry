@@ -2,6 +2,8 @@ import { getJson } from '@/api/common';
 import { dateFromCode } from '../../components/query-controls.jsx';
 import { wasPreviewCaseRead } from './case-read-state.js';
 import { currentPreviewUser } from '../auth/preview-session-user.js';
+import { applyCandidateCounts } from './case-candidates.js';
+import { seedOrigin } from './seed-origin.js';
 
 // 서버의 사건·거래를 화면이 읽는 행 모양으로 바꾼다. 화면 코드는 이 모양만 안다.
 const kstParts = new Intl.DateTimeFormat('sv-SE', {
@@ -10,11 +12,16 @@ const kstParts = new Intl.DateTimeFormat('sv-SE', {
 const kstTimestamp = iso => kstParts.format(new Date(iso)).replace(',', '');
 const stamp = iso => kstTimestamp(iso).slice(2, 10).replaceAll('-', '');
 const verdicts = { NORMAL: 'normal', SUSPICIOUS: 'abnormal' };
+// Episode의 Alert 연결 기록(board의 links)에서 서버 동작 이름을 화면 이름으로 바꾼다.
+const linkActions = { TRANSFER: 'link', UNLINK: 'unlink', DISSOLVE: 'dissolve' };
 const empty = { transactions: [], cases: [], mine: [], businessAt: undefined };
 let board;
 let source;
 let loading;
 let loadedAt;
+// 연관 후보 수는 board 의 거래 구성으로만 정해진다. 읽음·착수처럼 브라우저 쪽 변화로 행을 다시 만들 때는 다시 세지 않는다.
+let candidateCounts;
+let countedBoard;
 // 서버가 받아들인 조사 시작·판정을 board 를 다시 받기 전에 받아 둔 응답에 먼저 반영한다.
 // 그 동작 전에 출발한 board 응답이 늦게 와도 덮이지 않게 두었다가, 서버 응답에 반영된 것이 보이면 지운다.
 const startedLocally = new Map(); // Alert caseId → 착수 시각
@@ -105,6 +112,8 @@ function caseRow(item, transactions, userId, codes) {
     reviewStartedAt: item.reviewStartedAt ?? undefined,
     hour: Number(kstTimestamp(createdAt).slice(11, 13)) - 9, elapsed: item.ageDays,
     score: Math.round((item.summary.riskScore ?? 0) * 100),
+    // 씨앗을 누가 골랐는가. 배지(룰 일치 · 룰 단독)와 검토 우선순 · 씨앗 출처 필터가 쓴다.
+    seedSources: item.summary.seedSources, seedOrigin: seedOrigin(item.summary.seedSources),
     pattern: `${item.summary.primaryType}${share == null ? '' : ` ${Math.round(share * 100)}%`}`,
     related,
     relatedAccounts: new Set(related.flatMap(record => [record.account, record.counterparty])).size,
@@ -114,6 +123,11 @@ function caseRow(item, transactions, userId, codes) {
     assignee: item.assigneeUsername, reviewDueOn: item.dueOn ?? undefined,
     ...(item.episodeId && { episodeCode: codes.get(item.episodeId) }),
     ...(item.kind === 'EPISODE' && { linkedAlertCodes: item.linkedAlertIds.map(id => codes.get(id)), linkedAlertCodesComplete: true }),
+    // Episode를 묶고 풀 때 적은 사유. links를 주지 않는 예전 서버와도 맞게 없으면 빈 목록으로 둔다.
+    ...(item.kind === 'EPISODE' && { linkHistory: (item.links ?? []).map(link => ({
+      action: linkActions[link.action] ?? 'link', alertCodes: (link.alertIds ?? []).flatMap(id => codes.get(id) ?? []),
+      alertCount: link.alertIds?.length ?? 0, reason: link.reason, actor: link.actor, at: link.at,
+    })) }),
     ...(item.edits?.length && { membershipHistory: item.edits.map(edit => ({
       action: edit.action === 'MOVE' ? 'move' : 'remove', sourceCode: codes.get(edit.sourceAlertId),
       targetCode: edit.targetAlertId ? codes.get(edit.targetAlertId) : null,
@@ -132,6 +146,8 @@ function build() {
     const shared = transactions.get(record.txId);
     if (record.verdict !== 'unjudged') shared.verdict = record.verdict;
   }
+  candidateCounts = applyCandidateCounts(cases, countedBoard === board ? candidateCounts : undefined);
+  countedBoard = board;
   const alerts = cases.filter(row => row.kind === 'Alert');
   for (const row of cases) {
     if (row.kind !== 'Episode') continue;
@@ -222,6 +238,8 @@ export const liveLoadedAt = () => loadedAt;
 export function resetLiveSource() {
   board = undefined;
   loadedAt = undefined;
+  candidateCounts = undefined;
+  countedBoard = undefined;
   source = undefined;
   startedLocally.clear();
   judgedLocally.clear();

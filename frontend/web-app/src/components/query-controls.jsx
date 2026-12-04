@@ -10,6 +10,7 @@ import { Button, Icon, IconButton, bindTooltip, hideTooltip } from './components
 import { ActionButton } from './primary-button';
 import { FilterTag, reviewStates, reviewStatusLabel, VerdictTag, verdictLabels } from './semantic-tags';
 import { modelRiskBand, modelRiskLabels } from '../features/settings/model-risk-settings';
+import { hasRuleSeeds, reviewPriority, seedOriginOptions } from '../features/investigation/seed-origin';
 import { createPageCsvZip, printWorkspace } from '../lib/page-export';
 import { downloadVisualizations, hasVisualizations } from '../lib/preview-visual-export.js';
 import JellyRadio from './react-bits/JellyRadio';
@@ -28,7 +29,11 @@ const scopeOptions = [{ value: 'all', label: '전체' }, { value: 'assigned', la
 const elapsedOptions = [
   { value: 'under-three', label: '3일 미만' }, { value: 'three-to-six', label: '3~6일' }, { value: 'week', label: '7일 이상' },
 ];
-const defaultQuery = { sort: '', risks: [], patterns: [], elapsed: [], statuses: [], verdicts: [], assignment: 'all', range: undefined, search: '' };
+// 연관 후보 수 구간: 없음(0건) · 1~2건 · 3~5건 · 6건 이상.
+const candidateOptions = [
+  { value: 'none', label: '없음' }, { value: 'few', label: '1~2건' }, { value: 'some', label: '3~5건' }, { value: 'many', label: '6건 이상' },
+];
+const defaultQuery = { sort: '', risks: [], patterns: [], elapsed: [], candidates: [], sources: [], statuses: [], verdicts: [], assignment: 'all', range: undefined, search: '' };
 const caseSearchPlaceholder = 'ID, 탐지 유형, 담당자 검색';
 const searchLimit = 100;
 
@@ -171,6 +176,7 @@ function CalendarChevron({ orientation = 'left' }) {
 
 const patternValue = row => row.pattern?.replace(/\s+\d+%$/, '');
 const elapsedValue = days => !Number.isFinite(days) ? undefined : days >= 7 ? 'week' : days >= 3 ? 'three-to-six' : 'under-three';
+const candidateValue = count => !Number.isFinite(count) ? undefined : count >= 6 ? 'many' : count >= 3 ? 'some' : count >= 1 ? 'few' : 'none';
 const identityOptions = values => values.map(value => ({ value, label: value }));
 
 function filterGroups(rows, scope) {
@@ -181,6 +187,11 @@ function filterGroups(rows, scope) {
     { key: 'risks', name: 'risk', label: '위험도', options: rows.some(row => Number.isFinite(row.score)) ? riskOptions : [] },
     { key: 'patterns', name: 'pattern', label: '패턴', options: identityOptions(patterns) },
     { key: 'elapsed', name: 'elapsed', label: '경과일', options: rows.some(row => Number.isFinite(row.elapsed)) ? elapsedOptions : [] },
+    // 관련 탭의 후보 목록에는 두지 않는다(정렬의 연관 후보순과 같다).
+    { key: 'candidates', name: 'candidates', label: '연관 후보',
+      options: scope !== 'related-candidates' && rows.some(row => Number.isFinite(row.candidateCount)) ? candidateOptions : [] },
+    // 씨앗 출처: 룰이 고른 씨앗으로 생긴 업무가 있을 때만 둔다(모두 모델이면 가를 것이 없다).
+    { key: 'sources', name: 'source', label: '씨앗 출처', options: hasRuleSeeds(rows) ? seedOriginOptions : [] },
     { key: 'assignment', label: '담당자', options: allowsAssignment(scope) ? scopeOptions : [] },
     { key: 'statuses', name: 'status', label: '처리 상태', options: reviewStates },
     { key: 'verdicts', name: 'verdict', label: '사람 판정', options: scope === 'related-candidates' ? caseVerdicts : [] },
@@ -194,14 +205,19 @@ function caseAmount(row) {
   return amounts.length ? amounts.reduce((sum, value) => sum + value, 0) : undefined;
 }
 
-// 정렬 기준은 네 가지고, 기준마다 내림차순(기본)과 오름차순을 고른다.
+// 정렬 기준은 여섯 가지고, 기준마다 내림차순(기본)과 오름차순을 고른다.
 // 조건 값은 내림차순이면 기준 이름('risk'), 오름차순이면 '-asc'를 붙인 이름('risk-asc')이다.
 // 생성일 내림차순은 값이 없는 기본 순서로, 받은 순서(서버는 새로 생긴 업무부터 준다) 그대로다.
 const sortFields = [
   { key: '', label: '생성일순', descending: '최신부터', ascending: '오래된 것부터' },
   { key: 'risk', label: '위험도순', descending: '높은 점수부터', ascending: '낮은 점수부터', read: row => row.score },
+  // 검토 우선순: 위험 구간 → 룰 일치 > 모델 > 룰 단독 → 점수. 룰이 고른 씨앗으로 생긴 업무가 있을 때만 고른다(없으면 위험도순과 같다).
+  { key: 'priority', label: '검토 우선순', descending: '먼저 볼 것부터', ascending: '나중에 볼 것부터', read: reviewPriority, available: hasRuleSeeds },
   { key: 'elapsed', label: '경과일순', descending: '오래된 업무부터', ascending: '새 업무부터', read: row => row.elapsed },
   { key: 'amount', label: '금액순', descending: '큰 금액부터', ascending: '작은 금액부터', read: caseAmount },
+  // 연관 후보순은 목록과 대시보드 보드에서만 고른다. 관련 탭의 후보 목록은 지금 업무와 겹치는 근거가 기준이라 넣지 않는다.
+  { key: 'candidates', label: '연관 후보순', descending: '후보 많은 것부터', ascending: '후보 적은 것부터',
+    read: row => row.candidateCount, excludedScopes: ['related-candidates'] },
 ];
 const ascendingSuffix = '-asc';
 const sortName = field => field.key || 'created';
@@ -211,9 +227,11 @@ function readSort(sort = '') {
   const name = ascending ? sort.slice(0, -ascendingSuffix.length) : sort || 'created';
   return { field: sortFields.find(field => sortName(field) === name), ascending };
 }
-const availableSortFields = rows => sortFields.filter(field => !field.read || rows.some(row => Number.isFinite(field.read(row))));
-function availableSorts(rows) {
-  return availableSortFields(rows).flatMap(field => [
+const availableSortFields = (rows, scope) => sortFields.filter(field => !field.excludedScopes?.includes(scope)
+  && (!field.available || field.available(rows))
+  && (!field.read || rows.some(row => Number.isFinite(field.read(row)))));
+function availableSorts(rows, scope) {
+  return availableSortFields(rows, scope).flatMap(field => [
     { value: sortValue(field, false), label: field.label },
     { value: sortValue(field, true), label: `${field.label} · 오름차순` },
   ]);
@@ -288,7 +306,7 @@ function parseQuery(params, scope, rows, defaultAssignment) {
   const sort = params.get('sort');
   return {
     ...defaultQuery,
-    sort: availableSorts(rows).some(option => option.value === sort) ? sort : '',
+    sort: availableSorts(rows, scope).some(option => option.value === sort) ? sort : '',
     ...Object.fromEntries(filterGroups(rows, scope).filter(group => group.name).map(({ key, name, options }) => [
       key, options.map(option => option.value).filter(value => params.getAll(name).includes(value)),
     ])),
@@ -320,6 +338,8 @@ export function visibleCaseRows(rows, query) {
     && (!query.risks?.length || query.risks.includes(modelRiskBand(row.score)))
     && (!query.patterns?.length || query.patterns.includes(patternValue(row)))
     && (!query.elapsed?.length || query.elapsed.includes(elapsedValue(row.elapsed)))
+    && (!query.candidates?.length || query.candidates.includes(candidateValue(row.candidateCount)))
+    && (!query.sources?.length || query.sources.includes(row.seedOrigin))
     && (query.assignment === 'all' || row.assigned)
     && inDateRange(row.date, query.range)
     && caseMatchesSearch(row, query.search)
@@ -710,7 +730,7 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
     const focus = focusTags;
     focusTags = false;
     tagsRoot ??= createRoot(conditionTags);
-    tagsRoot.render(<ActiveFilters value={value} groups={groups} sorts={availableSorts(rows)} extra={extra}
+    tagsRoot.render(<ActiveFilters value={value} groups={groups} sorts={availableSorts(rows, scope)} extra={extra}
       showPeriod={embedded} showSort={embedded}
       focus={focus} popupId={popover.id}
       onEdit={(tool, origin, group) => open(buttons.find(button => button.dataset.queryTool === tool), { origin, editingGroup: group })}
@@ -746,7 +766,7 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
     const clearPeriod = controls.querySelector('[data-query-clear="period"]');
     if (clearPeriod) setHidden(clearPeriod, !range || periodButtonHidden());
     // 정렬도 적용한 기준을 버튼 글자로 보인다. 내림차순은 기준 이름만, 오름차순은 방향까지 적는다.
-    const sortOptions = tableTools?.sort?.options ?? availableSorts(rows);
+    const sortOptions = tableTools?.sort?.options ?? availableSorts(rows, scope);
     // 정렬 버튼은 대시보드에서 보드 섹션으로 옮겨 가므로 controls 안에서 찾지 않고 버튼에서 찾는다.
     const sortLabel = sortButton?.querySelector('[data-query-label]');
     if (sortLabel) setText(sortLabel, applied.sort
@@ -949,7 +969,7 @@ export function setupQueryControls({ onChange, workspace, controls, embedded = f
         onApply={({ sort }) => { close(); tableSort.onChange(sort); }} />
       : tablePeriod ? <PeriodPane value={{ range: tablePeriod.range }} asOf={tablePeriod.asOf}
         onApply={next => { close(); tablePeriod.onChange(next.range); }} onResize={position} />
-      : <Panel value={value} groups={filterGroups(rows, scope)} fields={availableSortFields(rows)} asOf={asOf}
+      : <Panel value={value} groups={filterGroups(rows, scope)} fields={availableSortFields(rows, scope)} asOf={asOf}
           onApply={apply} onResize={position} editingGroup={editingGroup} sortScope={sortScope} />;
     flushSync(() => root.render(<QueryActions.Provider value={actions} key={version}>{content}</QueryActions.Provider>));
     if (!popover.matches(':popover-open')) popover.showPopover();

@@ -7,6 +7,7 @@ const titles = {
   'dashboard/mine': '내 대시보드', 'dashboard/all': '전체 대시보드',
   'rule-engine/draft-list': '룰 목록', 'rule-engine/draft-create': '룰 만들기',
   'rule-engine/draft-backtest': '백테스트', 'rule-engine/draft-list/reason': '변경 사유',
+  'rule-engine/alert-settings': 'Alert 생성 설정',
   'add-tab/owner-account-transaction': '소유주·계좌·거래', 'add-tab/alerts-cards': 'Alert 카드',
   [ledgerTableScreen]: '통합 테이블',
   'add-tab/alerts-table': 'Alert 표', 'add-tab/episodes': 'Episode 카드',
@@ -169,6 +170,7 @@ function Dashboard(path) {
 function RuleEngine(path) {
   if (path.endsWith('draft-create')) return BoxHTML('', 'data-rule-editor');
   if (path.endsWith('draft-backtest')) return BoxHTML('', 'data-workflow="backtest"');
+  if (path.endsWith('alert-settings')) return BoxHTML('', 'data-workflow="alert-settings"');
   return BoxHTML(
     BoxHTML('', `data-workflow="rules-list" data-rule-reason="${path.endsWith('/reason')}"`),
     'class="workflow-rule-overview"',
@@ -210,7 +212,6 @@ function CaseDetail(path) {
   const overview = readOnly + BoxHTML('', 'data-workflow="case-overview"');
   if (type.includes('perpanel') || type.includes('readonly')) return overview;
   return overview +
-    (path.startsWith('episode') ? BoxHTML('', 'data-case-evidence="포함 거래"') : '') +
     (type === 'judge' ? overlay('판정') : '');
 }
 
