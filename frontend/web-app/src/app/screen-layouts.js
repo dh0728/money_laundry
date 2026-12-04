@@ -68,6 +68,12 @@ const navigatorLabels = {
   'dashboard/mine': '개인', 'dashboard/all': '전체',
   'rule-engine/draft-list': '목록', 'rule-engine/draft-create': '만들기',
 };
+// 상단 메뉴에 두지 않는 룰엔진 화면 → 그 화면에 있을 때 선택된 것으로 보이는 메뉴.
+// Alert 생성 설정은 룰 만들기의 템플릿 목록에서 들어간다.
+const hiddenRuleScreens = {
+  'rule-engine/draft-list/reason': 'rule-engine/draft-list',
+  'rule-engine/alert-settings': 'rule-engine/draft-create',
+};
 const caseTabs = [['overview', '개요'], ['analysis', '분석'], ['related', '관련']];
 
 export function caseRoute(path = '') {
@@ -138,17 +144,20 @@ export function ScreenNavigation(path, code = '') {
   const route = caseRoute(path);
   if (route) return { global, location, ...caseNavigation(path, route) };
   if (family === 'utility') return { global, location, primary: [], secondary: [] };
-  const basePath = path === 'rule-engine/draft-list/reason' ? sections.rules : path;
+  const basePath = hiddenRuleScreens[path] ?? path;
   const activeMode = viewMode(path);
   // 거래·Alert·Episode는 주 메뉴에서 고르므로 목록 화면에는 세부 화면 줄을 두지 않고 표·카드만 남긴다.
   const primary = family === 'add-tab' ? [] : frames.filter(([, candidate]) => {
-    if (category(candidate) !== family || candidate === 'rule-engine/draft-list/reason') return false;
+    if (category(candidate) !== family || candidate in hiddenRuleScreens) return false;
     const mode = viewMode(candidate);
     return !mode || candidate === (candidate.startsWith('report/') ? mode.table : mode.card);
   }).map(([, candidate]) => {
     const mode = viewMode(candidate);
     const active = mode ? mode === activeMode : candidate === basePath;
-    return navigationItem(mode?.label ?? navigatorLabels[candidate] ?? frameLabel(candidate), active ? path : candidate, active, candidate);
+    const label = mode?.label ?? navigatorLabels[candidate] ?? frameLabel(candidate);
+    // Alert 생성 설정은 메뉴에 없다. 선택돼 보이는 "만들기"를 누르면 룰 만들기로 돌아간다(returns).
+    if (active && path === 'rule-engine/alert-settings') return { ...navigationItem(label, candidate, active, candidate), returns: true };
+    return navigationItem(label, active ? path : candidate, active, candidate);
   });
   const suffix = path.match(/\/(no-filter|sidebar-collapsed)$/)?.[0] ?? '';
   const secondary = activeMode ? [['표', activeMode.table], ['카드', activeMode.card]]

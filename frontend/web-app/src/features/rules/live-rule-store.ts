@@ -28,7 +28,7 @@ export const ruleStatusPresets: Record<RuleStatus, string> = {
 export const ruleStatusOrder: Exclude<RuleStatus, 'RETIRED'>[] = ['ACTIVE', 'SHADOW', 'PENDING', 'PAUSED', 'DRAFT']
 
 export const ruleEventNames: Record<string, string> = {
-  CREATED: '룰 만듦', EDITED: '조건 저장', DRAFT_DELETED: '초안 삭제', SHADOW_STARTED: '시험 운영 시작', SUBMITTED: '승인 요청',
+  CREATED: '룰 생성', EDITED: '조건 저장', DRAFT_DELETED: '초안 삭제', SHADOW_STARTED: '시험 운영 시작', SUBMITTED: '승인 요청',
   WITHDRAWN: '되돌림', APPROVED: '승인', REJECTED: '반려', PAUSED: '중지', RESUMED: '재개', BACKTEST_DONE: '백테스트 완료',
 }
 

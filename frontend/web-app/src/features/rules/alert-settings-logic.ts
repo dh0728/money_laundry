@@ -25,6 +25,10 @@ export function settingValueText(field: AlertSettingField, value: number | null 
   return field.kind === 'HOURS' && value >= 24 && value % 24 === 0 ? `${text} (${numberFormat.format(value / 24)}일)` : text
 }
 
+/** 시간 값 옆에 적는 일수. 하루 단위로 떨어지는 시간만 "14일" 이고 그 밖에는 빈 글자다 */
+export const daysText = (field: AlertSettingField, value: number | null | undefined): string =>
+  field.kind === 'HOURS' && value != null && value >= 24 && value % 24 === 0 ? `${numberFormat.format(value / 24)}일` : ''
+
 /** 카탈로그 기본값과 다른 값인가. 값이 없으면 다르다고 보지 않는다 */
 export const changedFromDefault = (field: AlertSettingField, value: number | null | undefined): boolean =>
   value != null && value !== field.default

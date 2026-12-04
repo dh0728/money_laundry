@@ -114,6 +114,13 @@
 .ledger-transaction .ledger-party {
   border-radius: max(0px, calc(var(--aml-radius-card) - var(--ledger-body-inset)));
 }
+/* 계좌 칸 안의 소유주 유형: 가운데에 두고, 칸이 좁으면 줄을 바꿔 넘치지 않게 한다. */
+.ledger-party > .semantic-tag {
+  justify-self: center;
+  max-inline-size: 100%;
+  block-size: auto;
+  white-space: normal;
+}
 .ledger-transaction-details {
   display: grid;
   grid-template-rows: 1fr var(--transaction-arrow-height) 1fr;
@@ -253,6 +260,8 @@
   inline-size: min(100%, calc(2 * var(--table-ledger-filter-min-width)));
 }
 .ledger-search-bar .search-field { flex: 1; min-inline-size: 0 }
+/* 소유주 유형 선택이 붙으면 검색 칸이 좁아지지 않게 한 칸만큼 넓힌다. */
+.ledger-search-bar[data-owner-type] { inline-size: min(100%, calc(3 * var(--table-ledger-filter-min-width))) }
 .ledger-hierarchy > .ledger-search-bar { margin-block-end: var(--workspace-panel-gap) }
 .ledger-more {
   display: grid;

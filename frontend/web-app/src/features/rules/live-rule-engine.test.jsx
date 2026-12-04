@@ -156,6 +156,24 @@ it('목록과 상세는 THEN 이 Alert 생성인 룰 · 버전에 표시를 붙�
   expect(within(screen.getByRole('button', { name: /RULE-002/ }).closest('tr')).queryByText('Alert 생성')).not.toBeInTheDocument();
 });
 
+it('템플릿 목록 아래의 카드로 Alert 생성 설정에 가고, 고친 내용이 있으면 나가기 전에 묻는다', () => withDialog(async () => {
+  await builder();
+  const section = within(part('템플릿 고르기').getByRole('region', { name: 'Alert 생성' }));
+  // 서버 없이 실행하면 설정은 샘플(기본 설정)이다. 적용 중인 묶는 방식을 카드에 적는다
+  const card = await section.findByRole('button', { name: /Alert 생성 설정.*적용 중 · Alert 생성 알고리즘/ }, { timeout: 3000 });
+  fireEvent.click(card);
+  expect(window.location.pathname).toBe('/rules/alert-settings');
+
+  // 고친 내용이 있으면 묻고, 나가기를 눌러야 간다
+  window.history.replaceState(null, '', '/rules/new');
+  fireEvent.change(screen.getByLabelText('룰 이름'), { target: { value: '분산 송금 감시' } });
+  fireEvent.click(card);
+  expect(window.location.pathname).toBe('/rules/new');
+  const dialog = within(screen.getByRole('dialog', { name: '작성 취소' }));
+  fireEvent.click(dialog.getByRole('button', { name: '나가기' }));
+  expect(window.location.pathname).toBe('/rules/alert-settings');
+}));
+
 it('이후 제공 템플릿은 고를 수 없고, 다른 템플릿을 눌렀다 돌아와도 고치던 값이 남는다', async () => {
   await builder();
   const library = within(screen.getByRole('region', { name: '템플릿 고르기' }));
@@ -333,7 +351,7 @@ it('목록은 상태별 수 · 템플릿 · 대상 · 조건을 보여 주고, �
   expect(row.getByText('FAN-OUT · 분산 송금')).toBeInTheDocument();
   expect(row.getByText('계좌')).toBeInTheDocument();
   expect(row.getByText(draftRuleFixture.working.summary)).toBeInTheDocument();
-  expect(within(screen.getByRole('region', { name: '룰 변경 기록' })).getByText('룰 만듦 · v1')).toBeInTheDocument();
+  expect(within(screen.getByRole('region', { name: '룰 변경 기록' })).getByText('룰 생성 · v1')).toBeInTheDocument();
 
   // 작성 중인 초안: 이어서 작성, 초안 삭제, 백테스트로 열기가 열려 있다
   const actions = within(footer);
