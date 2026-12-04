@@ -250,6 +250,47 @@ class RuleBacktestTests {
   }
 
   @Test
+  void busy_candidates_are_counted_again_only_when_the_ledger_or_the_limit_changes() {
+    long early = account();
+    fanOut(early, 4, "2023-09-09", 2000);
+    // 72시간 안 같은 방향 거래가 3건을 넘으면 바쁜 계좌다. 후보는 전체 건수가 3건을 넘는 계좌다
+    var strict = new RuleEvaluator(jdbc, 3, 4320);
+    assertThat(counted(strict)).isTrue();
+    assertThat(counted(strict)).as("원장이 그대로면 다시 세지 않는다").isFalse();
+    assertThat(sendingCandidates()).containsExactly(early);
+
+    long late = account();
+    fanOut(late, 4, "2023-09-10", 2000);
+    assertThat(counted(strict)).as("원장에 거래가 늘었다").isTrue();
+    assertThat(sendingCandidates()).containsExactlyInAnyOrder(early, late);
+
+    var loose = new RuleEvaluator(jdbc, 10, 4320);
+    assertThat(counted(loose)).as("기준 건수가 바뀌었다").isTrue();
+    assertThat(sendingCandidates()).isEmpty();
+
+    // busy 는 후보가 지금 기준의 것이 아니면 스스로 다시 센다
+    tx.executeWithoutResult(
+        s -> {
+          strict.begin();
+          assertThat(strict.busy(null)).containsExactlyInAnyOrder(early, late);
+        });
+    assertThat(sendingCandidates()).containsExactlyInAnyOrder(early, late);
+    // 기준을 0 으로 두면 바쁜 계좌를 두지 않으므로 후보도 세지 않는다
+    assertThat(counted(new RuleEvaluator(jdbc, 0, 4320))).isFalse();
+  }
+
+  /** 후보를 맞춰 두게 하고, 다시 셌는지를 돌려준다. */
+  private boolean counted(RuleEvaluator engine) {
+    return Boolean.TRUE.equals(tx.execute(s -> engine.candidates()));
+  }
+
+  private List<Long> sendingCandidates() {
+    return jdbc.queryForList(
+        "select account_id from rules.busy_candidates where side = 0 order by account_id",
+        Long.class);
+  }
+
+  @Test
   void busy_accounts_match_window_counts_over_the_whole_ledger() {
     // 바쁜 계좌는 건수가 기준을 넘는 계좌만 추려 구간 합을 구한다. 원장 전체로 구간 합을 구한 것과 같아야 한다.
     var random = new Random(7);

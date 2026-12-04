@@ -301,10 +301,11 @@ class BaselineSchemaTests {
   @Test
   void baseline_has_independent_roles_and_no_legacy_business_tables() {
     // V1 기준 스키마 + V2 룰 엔진(rules 스키마) + V3 룰 알림 + V4 Alert 생성 설정 + V5 run 에 설정 고정 + V6 룰 씨앗
+    // + V7 바쁜 계좌 후보
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from public.flyway_schema_history where success", Integer.class))
-        .isEqualTo(6);
+        .isEqualTo(7);
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema='public'",
