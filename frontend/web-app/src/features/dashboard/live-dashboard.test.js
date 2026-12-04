@@ -15,7 +15,7 @@ const ledger = {
       '2023-09-06': { total: 10, newAccounts: 1 },
     }[row.date]),
   })),
-  types: [{ type: 'Cycle', count: 3 }, { type: 'NON_PATTERN', count: 1 }],
+  types: [{ type: 'CYCLE', count: 3 }],
   hours: [{ hour: 3, total: 5, suspicious: 0 }, { hour: 9, total: 30, suspicious: 3 }, { hour: 18, total: 15, suspicious: 1 }],
   scores: [{ scorePct: 75, count: 1 }, { scorePct: 95, count: 3 }],
 };
@@ -35,7 +35,8 @@ test('whole view reads ledger counts from the server and work metrics from the c
   expect(data.transactions.length).toBe(50);
   expect(data.suspicious.length).toBe(4);
   expect(data).toMatchObject({ linked: 3, unlinked: 1, coverageScope: 'institution' });
-  expect(data.patterns).toEqual([{ label: 'Cycle', count: 3 }, { label: '미분류', count: 1 }]);
+  // 유형은 Alert에만 붙어 의심 거래 흐름을 유형으로 나누지 않는다.
+  expect(data).not.toHaveProperty('patterns');
   expect(data.operationalDaily.find(row => row.date === '2023-09-05')).toMatchObject({ total: 40, suspicious: 4, linked: 3, unlinked: 1 });
   expect(data.operationalDaily.find(row => row.date === '2023-09-06')).toMatchObject({ alerts: 1, openAlerts: 1 });
   expect(data.alertCases).toHaveLength(2);
@@ -125,7 +126,7 @@ test('my view counts only the evidence of my cases without asking the server', a
   expect(data.suspicious).toEqual([transfer]);
   expect(data).toMatchObject({ linked: 1, unlinked: 0, coverageScope: 'case-evidence' });
   expect(data.flags.find(flag => flag.key === 'high').count).toBe(1);
-  expect(data.patterns).toEqual([{ label: 'Cycle', count: 1 }]);
+  expect(data).not.toHaveProperty('patterns');
 });
 
 test('institution case filters keep both coverage counts in the same evidence subset', async () => {

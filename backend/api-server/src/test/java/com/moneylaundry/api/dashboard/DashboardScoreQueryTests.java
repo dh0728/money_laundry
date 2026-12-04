@@ -73,12 +73,10 @@ class DashboardScoreQueryTests {
         run,
         transaction);
     jdbc.update(
-        "insert into analysis.scores(run_id,tx_id,p_laundering,p_0,p_1,p_2,p_3,p_4,p_5,p_6,p_7,p_8,type_class) values(?,?,?,?,.4,.4,0,0,0,0,0,0,?)",
+        "insert into analysis.scores(run_id,tx_id,p_laundering) values(?,?,?)",
         run,
         transaction,
-        p,
-        nonPattern,
-        nonPattern >= .4 ? 0 : 1);
+        p);
     if (status.equals("COMPLETED"))
       jdbc.update(
           "insert into analysis.current_scores values(?,?) on conflict(tx_id) do update set run_id=excluded.run_id",
@@ -118,15 +116,13 @@ class DashboardScoreQueryTests {
         stale);
     jdbc.update("update analysis.jobs set current_run_id=? where job_id=?", current, stale);
     score(transactions.get(1), "COMPLETED", 0.2, 0.9);
-    String projection = "select t.tx_id,s.job_id,s.p_laundering,w.type_class ";
+    String projection = "select t.tx_id,s.job_id,s.p_laundering ";
     var oldRows = jdbc.queryForList(projection + LedgerQueryService.BASE + " order by t.tx_id");
     var newRows =
         jdbc.queryForList(projection + DashboardProjection.SCORE_BASE + " order by t.tx_id");
     assertThat(newRows).isEqualTo(oldRows).hasSize(3);
-    assertThat(newRows.getFirst())
-        .containsEntry("job_id", published)
-        .containsEntry("type_class", 1L);
-    assertThat(newRows.get(2)).containsEntry("job_id", null).containsEntry("type_class", null);
+    assertThat(newRows.getFirst()).containsEntry("job_id", published);
+    assertThat(newRows.get(2)).containsEntry("job_id", null);
   }
 
   @Test
@@ -165,7 +161,8 @@ class DashboardScoreQueryTests {
                     1L,
                     "linkedSuspicious",
                     0L)));
-    assertThat(result.get("types")).isEqualTo(List.of(Map.of("type", "Fan-out", "count", 1L)));
+    // 유형은 거래가 아니라 Alert에 붙으므로 Alert가 없으면 비어 있다
+    assertThat(result.get("types")).isEqualTo(List.of());
     assertThat(result.get("hours"))
         .isEqualTo(List.of(Map.of("hour", 12, "total", 3L, "suspicious", 1L)));
     assertThat(result.get("scores")).isEqualTo(List.of(Map.of("scorePct", 90, "count", 1L)));
@@ -253,7 +250,7 @@ class DashboardScoreQueryTests {
         refreshedDashboard(null)
             .modelDistribution(LocalDate.parse("2023-09-02"), LocalDate.parse("2023-09-02"));
     assertThat(result.get("agreements"))
-        .isEqualTo(List.of(Map.of("agreement", "WEAK", "count", 1L)));
+        .isEqualTo(List.of(Map.of("agreement", "NORMAL", "count", 1L)));
     assertThat(result.get("types")).isEqualTo(List.of());
   }
 
@@ -261,19 +258,19 @@ class DashboardScoreQueryTests {
   void publication_status_threshold_and_pointer_changes_invalidate_existing_scores() {
     long job = score(transactions.getFirst(), "COMPLETED", .8, .2);
     var day = LocalDate.parse("2023-09-02");
-    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("types"))
-        .isNotEqualTo(List.of());
+    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("agreements"))
+        .isEqualTo(List.of(Map.of("agreement", "SUSPICIOUS", "count", 1L)));
     jdbc.update("update analysis.jobs set threshold_value=.9 where job_id=?", job);
-    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("types"))
-        .isEqualTo(List.of());
+    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("agreements"))
+        .isEqualTo(List.of(Map.of("agreement", "NORMAL", "count", 1L)));
     jdbc.update("update analysis.jobs set status='FAILED' where job_id=?", job);
     assertThat(refreshedDashboard(null).modelDistribution(day, day).get("agreements"))
         .isEqualTo(List.of());
     jdbc.update("update analysis.jobs set status='COMPLETED' where job_id=?", job);
     jdbc.update(
         "update analysis.scores set p_laundering=.95 where tx_id=?", transactions.getFirst());
-    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("types"))
-        .isNotEqualTo(List.of());
+    assertThat(refreshedDashboard(null).modelDistribution(day, day).get("agreements"))
+        .isEqualTo(List.of(Map.of("agreement", "SUSPICIOUS", "count", 1L)));
     jdbc.update("delete from analysis.current_scores where tx_id=?", transactions.getFirst());
     assertThat(refreshedDashboard(null).modelDistribution(day, day).get("agreements"))
         .isEqualTo(List.of());
@@ -310,7 +307,7 @@ class DashboardScoreQueryTests {
                   + ")";
       var expected =
           jdbc.queryForList(
-              "select t.tx_id as \"txId\",s.p_laundering as \"launderingScore\",w.type_class as \"typeClass\" "
+              "select t.tx_id as \"txId\",s.p_laundering as \"launderingScore\" "
                   + LedgerQueryService.BASE
                   + predicate
                   + " order by t.occurred_at desc,t.tx_id");

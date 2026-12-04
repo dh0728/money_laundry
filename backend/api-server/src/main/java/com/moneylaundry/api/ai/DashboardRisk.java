@@ -77,16 +77,22 @@ public class DashboardRisk {
     return new Index(latest, today, score, score == null ? null : level(score), components);
   }
 
-  /** 그 거래일 의심 거래의 유형별 건수(많은 순). */
+  /** 그날(KST) 만들어진 공개 Alert 의 현재 유형별 수(많은 순). 유형은 Alert 유형 모델의 가장 높은 확률 유형이다. */
   public List<String> typeCounts(LocalDate day) {
     return jdbc
         .queryForList(
-            "select coalesce(type_class,0) as type,sum(n)::bigint as count from ops.dashboard_model_counts where suspicious and business_date=? group by 1 order by 2 desc,1",
-            date(day))
+            "select type_code as type,sum(n)::bigint as count from ops.dashboard_case_counts where kind='ALERT' and type_code is not null"
+                + " and created_at>=? and created_at<? group by 1 order by 2 desc,1",
+            java.sql.Timestamp.from(
+                day.atStartOfDay(com.moneylaundry.api.common.BusinessTime.KST).toInstant()),
+            java.sql.Timestamp.from(
+                day.plusDays(1)
+                    .atStartOfDay(com.moneylaundry.api.common.BusinessTime.KST)
+                    .toInstant()))
         .stream()
         .map(
             row ->
-                com.moneylaundry.api.review.CaseSummary.TYPES[((Number) row.get("type")).intValue()]
+                com.moneylaundry.api.review.AlertTypeView.LABELS.get(row.get("type"))
                     + " "
                     + row.get("count")
                     + "건")

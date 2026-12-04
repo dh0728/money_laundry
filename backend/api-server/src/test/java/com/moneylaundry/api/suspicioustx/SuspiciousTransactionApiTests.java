@@ -72,7 +72,7 @@ class SuspiciousTransactionApiTests {
           run,
           tx);
       jdbc.update(
-          "insert into analysis.scores(run_id,tx_id,p_laundering,p_0,p_1,p_2,p_3,p_4,p_5,p_6,p_7,p_8,score_pct,type_class) values(?,?,?,0.4,0.4,0.2,0,0,0,0,0,0,50,0)",
+          "insert into analysis.scores(run_id,tx_id,p_laundering,score_pct) values(?,?,?,50)",
           run,
           tx,
           n == 0 ? 0.6 : n == 1 ? 0.7 : 0.95);
@@ -86,14 +86,11 @@ class SuspiciousTransactionApiTests {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalElements").value(2))
         .andExpect(jsonPath("$.content[0].launderingScore").value(0.95))
-        .andExpect(jsonPath("$.content[0].typeClass").value(0))
-        .andExpect(jsonPath("$.content[0].typeName").value("NON_PATTERN"))
-        .andExpect(jsonPath("$.content[0].typeCandidates[0].name").value("NON_PATTERN"))
-        .andExpect(jsonPath("$.content[0].typeCandidates.length()").value(2))
-        .andExpect(jsonPath("$.content[0].agreement").value("ATYPICAL"));
+        // 유형은 Alert에 붙으므로 의심 거래에는 유형 필드가 없다
+        .andExpect(jsonPath("$.content[0].typeClass").doesNotExist())
+        .andExpect(jsonPath("$.content[0].typeCandidates").doesNotExist())
+        .andExpect(jsonPath("$.content[0].agreement").doesNotExist());
     mvc.perform(get("/api/v1/suspicious-transactions").param("bankId", "993"))
-        .andExpect(jsonPath("$.totalElements").value(0));
-    mvc.perform(get("/api/v1/suspicious-transactions").param("typeClass", "1"))
         .andExpect(jsonPath("$.totalElements").value(0));
     mvc.perform(get("/api/v1/suspicious-transactions").param("minScore", "0.9"))
         .andExpect(jsonPath("$.totalElements").value(1));
@@ -110,7 +107,7 @@ class SuspiciousTransactionApiTests {
   }
 
   @Test
-  void ledger_non_pattern_does_not_imply_suspicious() {
+  void ledger_rows_have_no_transaction_type_and_keep_the_binary_verdict() {
     var ledger = new com.moneylaundry.api.review.LedgerQueryService(jdbc);
     var page =
         ledger.query(
@@ -120,7 +117,7 @@ class SuspiciousTransactionApiTests {
     var rows = (java.util.List<java.util.Map<String, Object>>) page.get("content");
     org.assertj.core.api.Assertions.assertThat(rows).hasSize(3);
     for (var row : rows) {
-      org.assertj.core.api.Assertions.assertThat(row.get("typeName")).isEqualTo("NON_PATTERN");
+      org.assertj.core.api.Assertions.assertThat(row).doesNotContainKeys("typeClass", "typeName");
       org.assertj.core.api.Assertions.assertThat(row.get("amountUsd").toString()).startsWith("1");
     }
     org.assertj.core.api.Assertions.assertThat(

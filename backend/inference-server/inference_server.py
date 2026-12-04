@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from models.registry import supported_versions
 from inference_worker.inference_compute import check_url, request_from
+from inference_worker.replica import REPLICA_FILES
 from inference_worker.inference_service import Conflict, InferenceService, NotFound, Settings
 from common.worker_transport import ProtocolError
 
@@ -78,7 +79,7 @@ def create_app(settings: Settings):
                 or type(body.get("execution_round")) is not int
                 or body["execution_round"] != execution_round or not 1 <= execution_round <= 2**31 - 1
                 or type(body.get("job_id")) is not int or not 0 < body["job_id"] <= 2**63 - 1
-                or body.get("model_kind") not in ("BINARY", "TYPE")
+                or body.get("model_kind") not in ("BINARY", "ALERT_TYPE")
                 or str(UUID(body["run_id"])) != body["run_id"]):
             raise ValueError()
 
@@ -119,14 +120,19 @@ def create_app(settings: Settings):
                 # Ledger copy position: "full" replaces the copy (base_seq 0), "delta" applies the
                 # changes since base_seq and carries the tx_ids removed since then; rows is the
                 # number of transactions frozen at seq, checked before the copy is installed.
+                # "current" (base_seq = seq) carries no materials and uses the copy already at seq,
+                # as another request of the same run left it.
                 replica = body["replica"]
+                own = {"targets", *(("alert_transactions",) if body["model_kind"] == "ALERT_TYPE" else ())}
                 if (not isinstance(replica, dict) or set(replica) != {"mode", "base_seq", "seq", "rows"}
-                        or replica["mode"] not in ("full", "delta")
+                        or replica["mode"] not in ("full", "delta", "current")
                         or any(type(replica[key]) is not int for key in ("base_seq", "seq", "rows"))
-                        or replica["rows"] < 1
-                        or not 0 <= replica["base_seq"] < replica["seq"]
-                        or (replica["mode"] == "delta") != (replica["base_seq"] > 0)
-                        or set(body.get("input_urls", {})) != {"targets", "transactions", "accounts", "removed"}):
+                        or replica["rows"] < 1 or replica["seq"] < 1
+                        or (replica["mode"] == "current") != (replica["base_seq"] == replica["seq"])
+                        or not 0 <= replica["base_seq"] <= replica["seq"]
+                        or (replica["mode"] == "delta") != (0 < replica["base_seq"] < replica["seq"])
+                        or set(body.get("input_urls", {})) != (
+                            own if replica["mode"] == "current" else own | set(REPLICA_FILES))):
                     raise ValueError()
             logical = request_from(body)
             check_url(body["manifest_url"], settings.object_base_url, logical.manifest)

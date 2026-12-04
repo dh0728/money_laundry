@@ -347,6 +347,7 @@ export const WarmTooltipGroup = forwardRef(function WarmTooltipGroup(
                         if (el) textRef.current = el;
                       }}
                       className="warm-tooltip__text"
+                      data-lines={current.lines || undefined}
                     >
                       {current.content}
                       {current.shortcut ? <kbd className="warm-tooltip__kbd">{current.shortcut}</kbd> : null}

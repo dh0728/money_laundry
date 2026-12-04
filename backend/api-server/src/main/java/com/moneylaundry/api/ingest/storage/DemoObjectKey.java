@@ -9,7 +9,7 @@ public final class DemoObjectKey {
       throw new IllegalArgumentException("Invalid cleanup key");
     String expression =
         prefix
-            ? "(?:requests|results)/[0-9]+/(?:BINARY|TYPE)/[0-9a-f-]{36}/"
+            ? "(?:requests|results)/[0-9]+/(?:BINARY|ALERT_TYPE)/[0-9a-f-]{36}/"
             : "uploads/ledger/[0-9]+/[^/]+"; // UploadService key: uploads/ledger/{uploadId}/{file}
     if (!key.matches(expression)) throw new IllegalArgumentException("Invalid cleanup key");
   }

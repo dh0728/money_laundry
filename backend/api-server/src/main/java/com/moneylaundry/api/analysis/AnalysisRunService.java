@@ -47,7 +47,7 @@ public class AnalysisRunService {
   }
 
   public void registerRequest(UUID run, UUID request, int round, String kind) {
-    if (round < 1 || !List.of("BINARY", "TYPE").contains(kind))
+    if (round < 1 || !List.of("BINARY", "ALERT_TYPE").contains(kind))
       throw new IllegalArgumentException("INVALID_REQUEST");
     tx.executeWithoutResult(
         s -> {

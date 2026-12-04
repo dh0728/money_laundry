@@ -17,7 +17,10 @@ import { currencyColumn, SortableTableHead, tableCount,
 import { caseMatchesSearch, csvDownloadEntry, dateFromCode, inDateRange, LocalQueryTools, TableQueryTools, visibleCaseRows } from '../../components/query-controls';
 import { SearchField } from '../../components/search-field';
 import { ChartSectionDownload, SectionDownloadHeading } from '../../components/section-download';
-import { SankeyChart, SankeyLink, SankeyNode, SankeyTooltip } from '../../components/charts/charts/sankey';
+import { SankeyChart } from '../../components/charts/charts/sankey/sankey-chart';
+import { SankeyLink } from '../../components/charts/charts/sankey/sankey-link';
+import { SankeyNode } from '../../components/charts/charts/sankey/sankey-node';
+import { SankeyTooltip } from '../../components/charts/charts/sankey/sankey-tooltip';
 import { TooltipContent } from '../../components/charts/charts/tooltip/tooltip-content';
 import { caseSankeyGraph, caseSankeyLayers, layoutCaseSankey } from './case-sankey-data';
 import { complexSankeySampleCode } from '../../mocks/dashboard-fixtures';

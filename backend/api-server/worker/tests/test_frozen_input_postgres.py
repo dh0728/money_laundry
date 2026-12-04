@@ -103,7 +103,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
     def setUp(self):
         # These tests play the inference peer with the demo model; the binary model binding has its own test.
         from models import registry
-        demo_only = patch.dict(registry.DEFAULTS, BINARY=registry.DEMO_RANDOM, TYPE=registry.DEMO_RANDOM)
+        demo_only = patch.dict(registry.DEFAULTS, BINARY=registry.DEMO_RANDOM, ALERT_TYPE=registry.DEMO_RANDOM)
         demo_only.start()
         self.addCleanup(demo_only.stop)
         self.reader = self.psycopg.connect(**self.connect_args)
@@ -260,11 +260,10 @@ class FrozenInputPostgresTests(unittest.TestCase):
             binary = result['models']['BINARY']
             self.assertEqual((binary['model_version'], binary['feature_version']),
                              (spec.MODEL_VERSION, spec.FEATURE_VERSION))
-            # The type model is bound now but prepared only after the binary result (INFERENCE).
+            # The Alert type model is bound only when ⑨ Alert 유형 판정 (ALERT_TYPES) starts.
             self.assertEqual(set(result['models']), {'BINARY'})
-            self.assertEqual(self.admin.execute("""SELECT phase,status,binding->>'model_version',input_artifact
-                FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'""", (self.run,)).fetchone(),
-                ('PREPARE', 'READY', 'demo-random-v1', None))
+            self.assertEqual(self.admin.execute("SELECT array_agg(model_kind) FROM analysis.model_tasks WHERE run_id=%s",
+                                                (self.run,)).fetchone()[0], ['BINARY'])
             table = pq.read_table(Path(root) / input_path(binary))
             self.assertEqual(table.column_names, ['tx_id'])
             self.assertEqual(table['tx_id'].to_pylist(), sorted(self.ids))
@@ -294,7 +293,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
                                        (self.run,)).fetchone()[0]
             artifact = json.loads(saved)
             self.assertEqual(artifact["protocol_version"], 2)
-            self.assertEqual(set(artifact["models"]), {"BINARY"})  # TYPE waits for the binary result
+            self.assertEqual(set(artifact["models"]), {"BINARY"})  # Alert types are judged after Alert 구성
             for kind, model in artifact["models"].items():
                 self.assertEqual(model["model_kind"], kind)
                 self.assertEqual(model["row_count"], 3)
@@ -345,20 +344,9 @@ class FrozenInputPostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ProtocolError, "changed"):
                 prepare_features(self.admin, self.execution, root)
 
-    def prepare_type_for_every_target(self, root):
-        """The type input as if every TARGET were suspicious, prepared before INFERENCE.
-
-        Lets the publication and collection tests drive both models at once; the
-        type model's wait for the binary result has its own tests.
-        """
-        from features import prepare_features as pipeline
-        versions = pipeline.versions_for_run(self.admin, self.execution)['TYPE']
-        return pipeline._prepare_model(self.admin, self.execution, Path(root).resolve(), 'TYPE', versions)
-
     def publication_setup(self, root):
         from inference.model_publication import Settings
         prepare_features(self.admin, self.execution, root)
-        self.prepare_type_for_every_target(root)
         self.admin.execute("UPDATE analysis.jobs SET current_stage='INFERENCE' WHERE job_id=%s", (self.job,))
         return Settings('https://inference.example', 'x' * 32, 'test-bucket', 'dev/test/', 'ap-northeast-2'), MemoryS3()
 
@@ -389,7 +377,6 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertNotIn('signature=', task[3])
             self.assertNotIn(settings.token, task[3])
             self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='INFERENCE'", (self.run,)).fetchone())
-            self.assertEqual(self.admin.execute("SELECT phase FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone()[0], 'PUBLISH')
             self.assertEqual(len(s3.objects), 5)  # targets, transactions, accounts, input bundle, manifest
 
     def test_publication_rejects_wrong_receipt_and_changed_destination(self):
@@ -423,9 +410,9 @@ class FrozenInputPostgresTests(unittest.TestCase):
                     'inference.model_publication.publish_model', side_effect=dispatch):
                 code = main(['--job-id', str(self.job), '--run-id', str(self.run),
                              '--execution-id', str(self.token), '--stage', 'INFERENCE',
-                             '--operation', 'PUBLISH', '--model-kind', 'TYPE'])
+                             '--operation', 'PUBLISH', '--model-kind', 'BINARY'])
             self.assertEqual(code, 0)
-            self.assertEqual(self.admin.execute("SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone(), ('WAIT_REMOTE', 'WAITING'))
+            self.assertEqual(self.admin.execute("SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(), ('WAIT_REMOTE', 'WAITING'))
             self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='INFERENCE'", (self.run,)).fetchone())
 
     def inference_remote(self, s3):
@@ -455,6 +442,8 @@ class FrozenInputPostgresTests(unittest.TestCase):
                 if logical.model_kind == 'binary' and hasattr(self, 'score_values'):
                     import pyarrow as pa
                     scores = scores.set_column(1, 'p_laundering', pa.array(self.score_values, type=pa.float64()))
+                if logical.model_kind == 'alert_type' and hasattr(self, 'type_result'):
+                    scores = self.type_result(scores)
                 pq.write_table(scores, stream)
                 key = 'dev/test/' + logical.output + 'scores.parquet'
                 s3.objects[key] = stream.getvalue()
@@ -468,7 +457,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
     def make_observations_due(self):
         self.admin.execute("UPDATE analysis.model_tasks SET next_poll_at=now()-interval '1 second',retry_at=now()-interval '1 second' WHERE run_id=%s", (self.run,))
 
-    def test_dispatch_completes_inference_only_after_both_results_are_validated(self):
+    def test_dispatch_completes_inference_only_after_the_result_is_validated(self):
         from inference.inference_dispatch import advance
         with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
             settings, s3 = self.publication_setup(root)
@@ -476,25 +465,24 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
             self.assertEqual(self.admin.execute('SELECT sum(consecutive_failures) FROM analysis.model_tasks WHERE run_id=%s', (self.run,)).fetchone()[0], 0)
-            states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('COMPLETED', 2)
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='DONE' AND status='SUCCEEDED'", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='DONE' AND status='SUCCEEDED'", (self.run,)).fetchone()[0], 1)
             self.assertIsNotNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='INFERENCE'", (self.run,)).fetchone())
 
-    def test_failed_model_does_not_stop_other_model_observation(self):
+    def test_failed_model_fails_the_stage_visibly(self):
         from inference.inference_dispatch import advance
         with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
             settings, s3 = self.publication_setup(root)
             remote, states = self.inference_remote(s3)
             advance(self.admin, self.execution, root, settings, s3, transport=remote)
             states['BINARY'] = ('FAILED', 2)
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
-            self.assertEqual(self.admin.execute("SELECT error_code FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone()[0], 'GPU_OUT_OF_MEMORY')
-            states['TYPE'] = ('COMPLETED', 2)
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 77)
-            self.assertEqual(self.admin.execute("SELECT phase FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone()[0], 'DONE')
+            self.assertEqual(self.admin.execute("SELECT phase,status,error_code,action_required FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(),
+                             ('WAIT_REMOTE', 'FAILED', 'GPU_OUT_OF_MEMORY', True))
+            self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='INFERENCE'", (self.run,)).fetchone())
 
     def test_interrupted_round_waits_for_confirmation_then_resumes_as_a_new_round(self):
         from inference.inference_dispatch import advance
@@ -511,7 +499,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertEqual(self.admin.execute(task, (self.run,)).fetchone(), ('WAIT_REMOTE', 'WAITING', 'RECOVERY_REQUIRED', True, 1))
             self.assertEqual(self.admin.execute(requests, (self.run,)).fetchall(), [(1, 'PUBLISHED')])
             # Once the server confirms the process gone, the round ends and is no longer unconfirmed.
-            states.update(BINARY=('FAILED', 3, 'WORKER_SHUTDOWN'), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('FAILED', 3, 'WORKER_SHUTDOWN')
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 77)
             self.assertEqual(self.admin.execute(task, (self.run,)).fetchone(), ('WAIT_REMOTE', 'FAILED', 'WORKER_SHUTDOWN', True, 1))
@@ -533,7 +521,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
             self.assertEqual(self.admin.execute(requests, (self.run,)).fetchall(), [(1, 'ALREADY_FINISHED'), (2, 'PUBLISHED')])
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='DONE' AND status='SUCCEEDED'", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='DONE' AND status='SUCCEEDED'", (self.run,)).fetchone()[0], 1)
 
     LEDGER_COLUMNS = ("occurred_at,business_date,from_bank_id,to_bank_id,from_account_id,to_account_id,"
                       "from_owner_id,to_owner_id,amount_received,receiving_currency,amount_paid,"
@@ -637,7 +625,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertEqual(self.admin.execute(task, (self.run,)).fetchone()[:3], ('WAIT_REMOTE', 'WAITING', 1))
             key = next(k for k in s3.objects if resent['request_id'] in k and k.endswith('transactions.parquet'))
             self.assertEqual(len(pq.read_table(io.BytesIO(s3.objects[key]))), self.frozen_rows())
-            states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('COMPLETED', 2)
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
             self.assertEqual(self.admin.execute(requests, (self.run,)).fetchall(), [(1, 'ALREADY_FINISHED'), (1, 'PUBLISHED')])
@@ -656,7 +644,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             advance(self.admin, self.execution, root, settings, s3, transport=remote)
             self.assertEqual(self.admin.execute("SELECT phase,status,error_code,action_required FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(),
                              ('WAIT_REMOTE', 'FAILED', 'REPLICA_MISMATCH', True))
-            self.assertEqual(len(self.put_bodies), 2)
+            self.assertEqual(len(self.put_bodies), 1)
 
     def test_observation_revision_fences_conflicts_and_deadline_does_not_restart_model(self):
         from inference.inference_dispatch import advance, observe_model
@@ -676,7 +664,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.admin.execute("UPDATE analysis.model_tasks SET remote_deadline_at=now()-interval '1 second' WHERE run_id=%s", (self.run,))
             observe_model(self.admin, self.execution, 'BINARY', settings, transport=remote)
             self.assertEqual(self.admin.execute("SELECT status,error_code,action_required FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(), ('WAITING', 'REMOTE_WAIT_EXPIRED', True))
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_requests WHERE run_id=%s", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_requests WHERE run_id=%s", (self.run,)).fetchone()[0], 1)
 
     def test_ambiguous_publication_budget_switches_to_observation_without_new_round(self):
         import httpx
@@ -692,13 +680,13 @@ class FrozenInputPostgresTests(unittest.TestCase):
             for attempt in range(3):
                 self.make_observations_due()
                 self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=transport), 76)
-            self.assertEqual(len(puts), 6)
-            self.assertEqual(len({b['request_id'] for b in puts}), 2)
+            self.assertEqual(len(puts), 3)
+            self.assertEqual(len({b['request_id'] for b in puts}), 1)
             self.assertEqual({b['execution_round'] for b in puts}, {1})
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING' AND action_required", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING' AND action_required", (self.run,)).fetchone()[0], 1)
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=transport), 76)
-            self.assertEqual(len(puts), 6)
+            self.assertEqual(len(puts), 3)
 
     def test_unreceived_request_is_resent_with_same_identity_only_on_server_not_found(self):
         import httpx
@@ -718,7 +706,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.make_observations_due()
             advance(self.admin, self.execution, root, settings, s3,
                     transport=httpx.MockTransport(lambda r: httpx.Response(404, text='not found')))
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING'", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING'", (self.run,)).fetchone()[0], 1)
             resent = []
             def listening(request):
                 if request.method == 'PUT':
@@ -731,29 +719,33 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=transport), 76)
             self.assertEqual(resent, [])
             # The exact condition under which Spring (PythonAnalysisExecutor) defers exit 76 instead of failing.
-            self.assertTrue(self.admin.execute("select count(*)=2 and count(*) filter(where status in ('WAITING','RETRY_WAIT','ACTIVE'))>0 from analysis.model_tasks where run_id=%s", (self.run,)).fetchone()[0])
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='PUBLISH' AND status='RETRY_WAIT' AND retry_at<=now() AND NOT action_required", (self.run,)).fetchone()[0], 2)
+            self.assertTrue(self.admin.execute("select count(*)=1 and count(*) filter(where status in ('WAITING','RETRY_WAIT','ACTIVE'))>0 from analysis.model_tasks where run_id=%s and model_kind=%s", (self.run, 'BINARY')).fetchone()[0])
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='PUBLISH' AND status='RETRY_WAIT' AND retry_at<=now() AND NOT action_required", (self.run,)).fetchone()[0], 1)
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=transport), 76)
             self.assertEqual({b['model_kind']: (b['request_id'], b['execution_round']) for b in resent}, first)
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_requests WHERE run_id=%s", (self.run,)).fetchone()[0], 2)
-            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING' AND NOT action_required AND error_code IS NULL", (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_requests WHERE run_id=%s", (self.run,)).fetchone()[0], 1)
+            self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s AND phase='WAIT_REMOTE' AND status='WAITING' AND NOT action_required AND error_code IS NULL", (self.run,)).fetchone()[0], 1)
 
     def test_rejected_submission_fails_visibly_instead_of_waiting(self):
         import httpx
         from inference.inference_dispatch import advance
         with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
             settings, s3 = self.publication_setup(root)
-            def rejecting(request):
-                if json.loads(request.content)['model_kind'] == 'TYPE':
-                    # A conflict means the server already holds that request: keep waiting for it.
-                    return httpx.Response(409, json={'error': 'REQUEST_CONFLICT'})
-                return httpx.Response(422, json={'error': 'INVALID_REQUEST'})
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3,
-                                     transport=httpx.MockTransport(rejecting)), 76)
-            tasks = dict((r[0], r[1:]) for r in self.admin.execute(
-                "SELECT model_kind,phase,status,error_code,action_required FROM analysis.model_tasks WHERE run_id=%s", (self.run,)))
-            self.assertEqual(tasks['BINARY'], ('PUBLISH', 'FAILED', 'PUBLICATION_REJECTED_422', True))
-            self.assertEqual(tasks['TYPE'][:2], ('WAIT_REMOTE', 'WAITING'))
+            rejecting = httpx.MockTransport(lambda request: httpx.Response(422, json={'error': 'INVALID_REQUEST'}))
+            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=rejecting), 77)
+            self.assertEqual(self.admin.execute("SELECT phase,status,error_code,action_required FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(),
+                             ('PUBLISH', 'FAILED', 'PUBLICATION_REJECTED_422', True))
+
+    def test_conflicting_submission_keeps_waiting_for_the_held_request(self):
+        import httpx
+        from inference.inference_dispatch import advance
+        with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
+            settings, s3 = self.publication_setup(root)
+            # A conflict means the server already holds that request: keep waiting for it.
+            conflict = httpx.MockTransport(lambda request: httpx.Response(409, json={'error': 'REQUEST_CONFLICT'}))
+            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=conflict), 76)
+            self.assertEqual(self.admin.execute("SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(),
+                             ('WAIT_REMOTE', 'WAITING'))
 
     def test_result_metadata_mismatch_cannot_schedule_collection(self):
         import httpx
@@ -778,97 +770,210 @@ class FrozenInputPostgresTests(unittest.TestCase):
         settings, s3 = self.publication_setup(root)
         remote, states = self.inference_remote(s3)
         advance(self.admin, self.execution, root, settings, s3, transport=remote)
-        states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+        states['BINARY'] = ('COMPLETED', 2)
         self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
         return settings, s3
 
     def scoring_stage(self):
         self.admin.execute("UPDATE analysis.jobs SET current_stage='SCORES',threshold_value=0.5 WHERE job_id=%s", (self.job,))
 
-    def binary_only_setup(self, root):
-        from inference.model_publication import Settings
-        prepare_features(self.admin, self.execution, root)
-        self.admin.execute("UPDATE analysis.jobs SET current_stage='INFERENCE' WHERE job_id=%s", (self.job,))
-        return Settings('https://inference.example', 'x' * 32, 'test-bucket', 'dev/test/', 'ap-northeast-2'), MemoryS3()
-
-    def test_type_model_waits_for_binary_and_judges_only_suspicious_targets(self):
-        from inference.inference_dispatch import advance
+    def prepared_alerts(self, root, scores=(.9, .2, .8)):
+        """Run the demo pipeline through Alert 구성 (A -> B -> C -> D) and enter ⑨ Alert 유형 판정."""
         from scores.result_collection import save_scores
-        type_task = "SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'"
-        # threshold_value .7 is the job's suspicious threshold; a score equal to it is suspicious.
-        self.score_values = [.2, .7, .9]
-        with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
-            settings, s3 = self.binary_only_setup(root)
-            remote, states = self.inference_remote(s3)
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
-            self.assertEqual([b['model_kind'] for b in self.put_bodies], ['BINARY'])
-            self.assertEqual(self.admin.execute(type_task, (self.run,)).fetchone(), ('PREPARE', 'READY'))
-            # Collecting the binary result starts the type model in the same tick.
-            states['BINARY'] = ('COMPLETED', 2)
-            self.make_observations_due()
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
-            self.assertEqual(self.admin.execute(type_task, (self.run,)).fetchone(), ('WAIT_REMOTE', 'WAITING'))
+        from alerts.alert_pipeline import save_alerts
+        self.score_values = list(scores)
+        accounts = [uuid4() for _ in range(4)]
+        for index, key in enumerate(self.ids):
+            self.admin.execute('''UPDATE analysis.input_transactions
+                SET from_account_id=%s,to_account_id=%s,
+                    occurred_at='2022-09-01 12:00+09'::timestamptz + %s * interval '10 minutes'
+                WHERE run_id=%s AND tx_id=%s''',
+                (accounts[index], accounts[index+1], index, self.run, key))
+        self.admin.execute("INSERT INTO analysis.input_coverage VALUES(%s,'2022-09-01',true,1)", (self.run,))
+        self.admin.execute("INSERT INTO core.users(username,name,role,password_hash) VALUES(%s,'Demo','STAFF','test')", (uuid4().hex,))
+        settings, s3 = self.collected_results(root)
+        self.scoring_stage()
+        save_scores(self.admin, self.execution, root, settings, s3)
+        self.admin.execute("UPDATE analysis.jobs SET current_stage='ALERTS',analysis_cutoff_at='2022-09-02 09:00+09' WHERE job_id=%s", (self.job,))
+        save_alerts(self.admin, self.execution)
+        self.admin.execute("UPDATE analysis.jobs SET current_stage='ALERT_TYPES' WHERE job_id=%s", (self.job,))
+        remote, states = self.inference_remote(s3)
+        return settings, s3, remote, states
+
+    def core_plans(self):
+        """alert_key -> core tx_ids of every prepared plan with core transactions."""
+        plans = {}
+        for key, plan in self.admin.execute('SELECT plan_key,payload::jsonb FROM analysis.alert_plans WHERE run_id=%s', (self.run,)):
+            core = sorted(m['txId'] for m in (plan['evidence'] or {}).get('transactions', ()) if m['role'] in ('SEED', 'CONNECTION'))
+            if core:
+                plans[key + 1] = core
+        return plans
+
+    def type_request_files(self, s3, body):
+        return {name: pq.read_table(io.BytesIO(s3.objects[next(k for k in s3.objects if body['request_id'] in k and k.endswith(f'/{name}.parquet'))]))
+                for name in body['input_urls']}
+
+    def test_alert_types_judge_every_prepared_alert_and_keep_the_type_on_its_plan(self):
+        from alert_types.alert_type_inference import classify
+        from models.demo_random.spec import MODEL_VERSION
+        from common.score_contract import ALERT_TYPES
+        with tempfile.TemporaryDirectory(prefix='aml-alert-type-') as root:
+            settings, s3, remote, states = self.prepared_alerts(root)
+            plans = self.core_plans()
+            self.assertGreater(len(plans), 0)
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 76)
             body = self.put_bodies[-1]
-            self.assertEqual(body['model_kind'], 'TYPE')
-            key = next(k for k in s3.objects if body['request_id'] in k and k.endswith('targets.parquet'))
-            suspicious = sorted(self.ids)[1:]
-            self.assertEqual(pq.read_table(io.BytesIO(s3.objects[key])).column('tx_id').to_pylist(), suspicious)
-            self.assertEqual([r[0] for r in self.admin.execute("""SELECT tx_id FROM analysis.features
-                WHERE run_id=%s AND model_kind='TYPE' ORDER BY tx_id""", (self.run,))], suspicious)
-            states['TYPE'] = ('COMPLETED', 2)
+            self.assertEqual(body['model_kind'], 'ALERT_TYPE')
+            # No ledger position in this run: the request carries the whole frozen input.
+            self.assertEqual(sorted(body['input_urls']), ['accounts', 'alert_transactions', 'targets', 'transactions'])
+            files = self.type_request_files(s3, body)
+            self.assertEqual(files['targets'].column('alert_key').to_pylist(), sorted(plans))
+            sent = {}
+            for row in files['alert_transactions'].to_pylist():
+                sent.setdefault(row['alert_key'], []).append(row['tx_id'])
+            self.assertEqual(sent, plans)
+            states['ALERT_TYPE'] = ('COMPLETED', 2)
             self.make_observations_due()
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
-            self.admin.execute("UPDATE analysis.jobs SET current_stage='SCORES' WHERE job_id=%s", (self.job,))
-            save_scores(self.admin, self.execution, root, settings, s3)
-            rows = self.admin.execute("""SELECT tx_id,type_class IS NOT NULL,p_0 IS NOT NULL FROM analysis.scores
-                WHERE run_id=%s ORDER BY tx_id""", (self.run,)).fetchall()
-            self.assertEqual(rows, [(tx, tx in suspicious, tx in suspicious) for tx in sorted(self.ids)])
-            self.assertEqual(self.admin.execute('SELECT suspicious_tx_count FROM analysis.jobs WHERE job_id=%s',
-                                                (self.job,)).fetchone()[0], 2)
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 0)
+            typed = self.admin.execute('''SELECT plan_key+1,type_code,type_probability,type_probabilities,type_model_version
+                FROM analysis.alert_plans WHERE run_id=%s AND type_code IS NOT NULL''', (self.run,)).fetchall()
+            self.assertEqual(sorted(row[0] for row in typed), sorted(plans))
+            for key, code, probability, probabilities, version in typed:
+                self.assertEqual(set(probabilities), set(ALERT_TYPES))  # jsonb keeps no key order
+                self.assertAlmostEqual(sum(probabilities.values()), 1, places=9)
+                # The most probable type; ties go to the first in the model's class order.
+                self.assertEqual(code, max(ALERT_TYPES, key=lambda name: (probabilities[name], -ALERT_TYPES.index(name))))
+                self.assertEqual((probability, version), (probabilities[code], MODEL_VERSION))
+            saved = json.loads(self.admin.execute("SELECT artifact FROM analysis.stage_results WHERE run_id=%s AND stage='ALERT_TYPES'", (self.run,)).fetchone()[0])
+            self.assertEqual(saved['typedAlertCount'], len(plans))
+            self.assertEqual(self.admin.execute('SELECT model_version_type FROM analysis.jobs WHERE job_id=%s', (self.job,)).fetchone()[0], MODEL_VERSION)
+            self.assertEqual(self.admin.execute('SELECT count(DISTINCT execution_id) FROM analysis.alert_plans WHERE run_id=%s', (self.run,)).fetchone()[0], 1)
+            # A lost worker response: the saved stage is handed to the new execution, nothing is sent again.
+            submitted = len(self.submissions)
+            token = uuid4()
+            self.admin.execute('UPDATE analysis.jobs SET execution_id=%s WHERE job_id=%s', (token, self.job))
+            self.execution = InputExecution(self.job, self.run, token)
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 0)
+            self.assertEqual(len(self.submissions), submitted)
+            self.assertEqual(self.admin.execute('SELECT array_agg(DISTINCT execution_id) FROM analysis.alert_plans WHERE run_id=%s', (self.run,)).fetchone()[0], [token])
 
-    def test_type_preparation_failure_fails_visibly_and_resume_retries_it(self):
-        from inference.inference_dispatch import advance
-        type_task = "SELECT phase,status,error_code FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'"
-        self.score_values = [.9, .9, .9]
-        with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
-            settings, s3 = self.binary_only_setup(root)
-            remote, states = self.inference_remote(s3)
-            advance(self.admin, self.execution, root, settings, s3, transport=remote)
-            states['BINARY'] = ('COMPLETED', 2)
+    def test_alert_types_use_the_copy_the_binary_request_moved_and_resend_in_full_on_mismatch(self):
+        from alert_types.alert_type_inference import classify
+        with tempfile.TemporaryDirectory(prefix='aml-alert-type-') as root:
+            settings, s3, remote, states = self.prepared_alerts(root)
+            position = dict(mode='full', base_seq=0, seq=41, rows=4)
+            self.admin.execute('''UPDATE analysis.model_tasks SET input_artifact=jsonb_set(input_artifact,'{replica}',%s::jsonb)
+                WHERE run_id=%s AND model_kind='BINARY' ''', (json.dumps(position), self.run))
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 76)
+            body = self.put_bodies[-1]
+            self.assertEqual(body['replica'], dict(mode='current', base_seq=41, seq=41, rows=4))
+            self.assertEqual(sorted(body['input_urls']), ['alert_transactions', 'targets'])
+            states['ALERT_TYPE'] = ('FAILED', 2, 'REPLICA_MISMATCH')
             self.make_observations_due()
-            with patch('features.prepare_features._suspicious_ids', side_effect=OSError('binary result unreadable')):
-                self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 77)
-            self.assertEqual(self.admin.execute(type_task, (self.run,)).fetchone(), ('PREPARE', 'FAILED', 'PREPARE_FAILED'))
-            self.assertEqual(self.admin.execute("SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'",
-                                                (self.run,)).fetchone(), ('DONE', 'SUCCEEDED'))
-            # The state Spring's resume leaves (AnalysisService.resume): the failed preparation is READY again.
-            self.admin.execute("""UPDATE analysis.model_tasks SET status='READY',error_code=null,action_required=false
-                WHERE run_id=%s AND phase='PREPARE' AND status='FAILED'""", (self.run,))
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
-            self.assertEqual(self.admin.execute(type_task, (self.run,)).fetchone(), ('WAIT_REMOTE', 'WAITING', None))
-            self.assertEqual([b['model_kind'] for b in self.put_bodies], ['BINARY', 'TYPE'])
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 76)
+            self.assertEqual(self.admin.execute("SELECT phase,status,error_code FROM analysis.model_tasks WHERE run_id=%s AND model_kind='ALERT_TYPE'", (self.run,)).fetchone(),
+                             ('PREPARE', 'RETRY_WAIT', 'REPLICA_MISMATCH'))
+            states['ALERT_TYPE'] = ('RUNNING', 1)
+            self.make_observations_due()
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 76)
+            resent = self.put_bodies[-1]
+            self.assertNotEqual(resent['request_id'], body['request_id'])
+            # This run has no ledger position, so the whole frozen input goes with the Alerts.
+            self.assertEqual(sorted(resent['input_urls']), ['accounts', 'alert_transactions', 'targets', 'transactions'])
+            self.assertEqual(len(self.type_request_files(s3, resent)['transactions']), self.frozen_rows())
+            states['ALERT_TYPE'] = ('COMPLETED', 2)
+            self.make_observations_due()
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 0)
+            self.assertEqual(self.admin.execute('SELECT count(type_code) FROM analysis.alert_plans WHERE run_id=%s', (self.run,)).fetchone()[0], len(self.core_plans()))
 
-    def test_no_suspicious_target_completes_type_model_without_a_request(self):
-        from features.prepare_features import EMPTY_RESULT
-        from inference.inference_dispatch import advance
-        from scores.result_collection import save_scores
-        self.score_values = [.1, .2, .3]
-        with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
-            settings, s3 = self.binary_only_setup(root)
-            remote, states = self.inference_remote(s3)
-            advance(self.admin, self.execution, root, settings, s3, transport=remote)
-            states['BINARY'] = ('COMPLETED', 2)
+    def test_no_alert_completes_the_stage_without_a_request(self):
+        from alert_types.alert_type_inference import classify
+        with tempfile.TemporaryDirectory(prefix='aml-alert-type-') as root:
+            settings, s3, remote, states = self.prepared_alerts(root, scores=(.1, .2, .3))
+            self.assertEqual(self.core_plans(), {})
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 0)
+            self.assertEqual(self.put_bodies, [])
+            self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.model_tasks WHERE run_id=%s AND model_kind='ALERT_TYPE'", (self.run,)).fetchone())
+            saved = json.loads(self.admin.execute("SELECT artifact FROM analysis.stage_results WHERE run_id=%s AND stage='ALERT_TYPES'", (self.run,)).fetchone()[0])
+            self.assertEqual(saved['typedAlertCount'], 0)
+
+    def test_invalid_type_result_fails_visibly_and_keeps_plans_untyped(self):
+        import pyarrow as pa
+        from alert_types.alert_type_inference import classify
+        from common.score_contract import ALERT_TYPES
+        def certain_of_everything(scores):
+            for name in ALERT_TYPES:
+                scores = scores.set_column(scores.column_names.index(name), name, pa.array([1.0] * scores.num_rows))
+            return scores
+        self.type_result = certain_of_everything
+        with tempfile.TemporaryDirectory(prefix='aml-alert-type-') as root:
+            settings, s3, remote, states = self.prepared_alerts(root)
+            classify(self.admin, self.execution, root, settings, s3, transport=remote)
+            states['ALERT_TYPE'] = ('COMPLETED', 2)
             self.make_observations_due()
-            self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
-            self.assertEqual([b['model_kind'] for b in self.put_bodies], ['BINARY'])
-            self.assertEqual(self.admin.execute("""SELECT phase,status,request_id,result_artifact FROM analysis.model_tasks
-                WHERE run_id=%s AND model_kind='TYPE'""", (self.run,)).fetchone(), ('DONE', 'SUCCEEDED', None, EMPTY_RESULT))
-            self.admin.execute("UPDATE analysis.jobs SET current_stage='SCORES' WHERE job_id=%s", (self.job,))
-            save_scores(self.admin, self.execution, root, settings, s3)
-            self.assertEqual(self.admin.execute("""SELECT count(*),count(type_class) FROM analysis.scores
-                WHERE run_id=%s""", (self.run,)).fetchone(), (3, 0))
-            self.assertEqual(self.admin.execute('SELECT model_version_type FROM analysis.jobs WHERE job_id=%s',
-                                                (self.job,)).fetchone()[0], 'demo-random-v1')
+            self.assertEqual(classify(self.admin, self.execution, root, settings, s3, transport=remote), 77)
+            self.assertEqual(self.admin.execute("SELECT phase,status,error_code FROM analysis.model_tasks WHERE run_id=%s AND model_kind='ALERT_TYPE'", (self.run,)).fetchone(),
+                             ('COLLECT', 'FAILED', 'RESULT_INVALID'))
+            self.assertEqual(self.admin.execute('SELECT count(type_code) FROM analysis.alert_plans WHERE run_id=%s', (self.run,)).fetchone()[0], 0)
+            self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='ALERT_TYPES'", (self.run,)).fetchone())
+
+    def open_ledger_versions(self):
+        """Current analysis ledger versions of the fixture transactions; returns the context tx_id."""
+        owner = self.admin.execute('''SELECT o.service_owner_id FROM core.owners o JOIN core.accounts a USING(owner_id)
+            WHERE a.bank_id=12 ORDER BY a.account_id DESC LIMIT 1''').fetchone()[0]
+        rows = self.admin.execute('SELECT tx_id,input_role FROM analysis.input_transactions WHERE run_id=%s', (self.run,)).fetchall()
+        for tx, _ in rows:
+            self.admin.execute('''INSERT INTO analysis.input_ledger(tx_id,valid_from_seq,occurred_at,business_date,from_bank_id,to_bank_id,
+                  from_account_id,to_account_id,from_owner_id,to_owner_id,amount_received,receiving_currency,
+                  amount_paid,payment_currency,payment_format,amount_usd,fx_rate_version)
+                VALUES(%s,1,now(),'2022-09-01',12,12,'12-0001','12-0002',%s,%s,1,'USD',1,'USD','ACH',1,'test')''', (tx, owner, owner))
+        return next(tx for tx, role in rows if role == 'CONTEXT')
+
+    def test_rejudge_sends_only_the_changed_alerts_with_their_transactions_and_returns_six_probabilities(self):
+        from alert_types.alert_type_rejudge import rejudge
+        from common.score_contract import ALERT_TYPES
+        from models.demo_random.spec import MODEL_VERSION
+        context = self.open_ledger_versions()
+        document = dict(jobId=self.job, runId=str(self.run), contextTxIds=[context],
+                        alerts=[dict(alertId=9, txIds=[self.ids[2]]), dict(alertId=7, txIds=[self.ids[1], self.ids[0]])])
+        with tempfile.TemporaryDirectory(prefix='aml-rejudge-') as root, \
+                self.psycopg.connect(**dict(self.connect_args, user=self.worker_user, password=self.worker_password)) as worker:
+            from inference.model_publication import Settings
+            settings, s3 = Settings('https://inference.example', 'x' * 32, 'test-bucket', 'dev/test/', 'ap-northeast-2'), MemoryS3()
+            remote, states = self.inference_remote(s3)
+            states['ALERT_TYPE'] = ('COMPLETED', 2)
+            result = rejudge(worker, document, root, settings, s3, transport=remote, interval=0)
+            body = self.put_bodies[-1]
+            self.assertEqual(body['model_kind'], 'ALERT_TYPE')
+            self.assertNotIn('replica', body)
+            files = self.type_request_files(s3, body)
+            self.assertEqual(sorted(files), ['accounts', 'alert_transactions', 'targets', 'transactions'])
+            self.assertEqual(files['targets'].column('alert_key').to_pylist(), [7, 9])
+            self.assertEqual(sorted((row['alert_key'], row['tx_id']) for row in files['alert_transactions'].to_pylist()),
+                             sorted([(7, self.ids[0]), (7, self.ids[1]), (9, self.ids[2])]))
+            self.assertEqual(sorted(files['transactions'].column('tx_id').to_pylist()), sorted([*self.ids, context]))
+            self.assertEqual(files['accounts'].column('account_id').to_pylist(), ['12-0001', '12-0002'])
+            self.assertEqual((result['modelVersion'], result['requestId']), (MODEL_VERSION, body['request_id']))
+            self.assertEqual([entry['alertId'] for entry in result['types']], [7, 9])
+            for entry in result['types']:
+                self.assertEqual(list(entry['probabilities']), list(ALERT_TYPES))
+                self.assertAlmostEqual(sum(entry['probabilities'].values()), 1, places=9)
+            # Nothing is written to the database: Spring keeps the result.
+            self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.model_tasks WHERE run_id=%s AND model_kind='ALERT_TYPE'", (self.run,)).fetchone())
+
+            states['ALERT_TYPE'] = ('FAILED', 2, 'GPU_OUT_OF_MEMORY')
+            with self.assertRaises(ProtocolError):
+                rejudge(worker, document, root, settings, s3, transport=remote, interval=0)
+            states['ALERT_TYPE'] = ('RUNNING', 1)
+            with self.assertRaises(TimeoutError):
+                rejudge(worker, document, root, settings, s3, transport=remote, timeout=0, interval=0)
+            self.admin.execute('UPDATE analysis.input_ledger SET valid_to_seq=2 WHERE tx_id=%s', (self.ids[2],))
+            with self.assertRaises(ProtocolError):
+                rejudge(worker, document, root, settings, s3, transport=remote, interval=0)
+            for broken in (dict(document, alerts=[]), dict(document, alerts=[dict(alertId=7, txIds=[])]),
+                           dict(document, alerts=document['alerts'] * 2), dict(document, runId='not-a-run')):
+                with self.assertRaises(ProtocolError):
+                    rejudge(worker, broken, root, settings, s3, transport=remote, interval=0)
 
     def test_random_pipeline_collects_scores_and_prepares_alerts_without_publication(self):
         from scores.result_collection import save_scores
@@ -890,15 +995,10 @@ class FrozenInputPostgresTests(unittest.TestCase):
             settings, s3 = self.collected_results(root)
             self.scoring_stage()
             save_scores(self.admin, self.execution, root, settings, s3)
-            from tests.inference_peer import calculate
-            from models.demo_random.build_input import build_targets
-            from models.demo_random.spec import MODEL_VERSION, FEATURE_VERSION
-            targets = build_targets(self.ids)
-            versions = dict(model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)
-            binary = self.score_values
-            types = calculate(targets, 'type', **versions)['p_3'].to_pylist()
-            self.assertEqual(self.admin.execute('SELECT p_laundering,p_3 FROM analysis.scores WHERE run_id=%s ORDER BY tx_id', (self.run,)).fetchall(), list(zip(binary, types)))
-            self.assertEqual(self.admin.execute('SELECT model_version_binary,model_version_type FROM analysis.jobs WHERE job_id=%s', (self.job,)).fetchone(), (MODEL_VERSION, MODEL_VERSION))
+            from models.demo_random.spec import MODEL_VERSION
+            self.assertEqual(self.admin.execute('SELECT p_laundering FROM analysis.scores WHERE run_id=%s ORDER BY tx_id', (self.run,)).fetchall(),
+                             [(value,) for value in self.score_values])
+            self.assertEqual(self.admin.execute('SELECT model_version_binary,model_version_type FROM analysis.jobs WHERE job_id=%s', (self.job,)).fetchone(), (MODEL_VERSION, None))
             self.admin.execute("UPDATE analysis.jobs SET current_stage='ALERTS',analysis_cutoff_at='2022-09-02 09:00+09' WHERE job_id=%s", (self.job,))
             save_alerts(self.admin, self.execution)
             plans = self.admin.execute('SELECT payload::jsonb FROM analysis.alert_plans WHERE run_id=%s', (self.run,)).fetchall()
@@ -922,7 +1022,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.assertEqual([r[2] for r in rows], [0, 50, 100])
             self.assertEqual({r[3] for r in rows}, {self.run})
             self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.current_scores WHERE run_id=%s', (self.run,)).fetchone()[0], 0)
-            self.assertEqual(self.admin.execute('SELECT row_count,model_version_binary,feature_version_type FROM analysis.jobs WHERE job_id=%s', (self.job,)).fetchone(), (3, 'demo-random-v1', 'demo-input-v1'))
+            self.assertEqual(self.admin.execute('SELECT row_count,model_version_binary,feature_version_binary FROM analysis.jobs WHERE job_id=%s', (self.job,)).fetchone(), (3, 'demo-random-v1', 'demo-input-v1'))
             self.token = uuid4()
             self.admin.execute('UPDATE analysis.jobs SET execution_id=%s WHERE job_id=%s', (self.token, self.job))
             self.execution = InputExecution(self.job, self.run, self.token)
@@ -960,16 +1060,16 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.scoring_stage()
             save_scores(self.admin, self.execution, root, settings, s3)
             self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.scores JOIN analysis.runs USING(run_id) WHERE job_id=%s', (self.job,)).fetchone()[0], 3)
-            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 1)
 
-    def test_collection_rejects_corrupt_file_but_preserves_peer_and_request(self):
+    def test_collection_rejects_corrupt_file_but_preserves_the_request(self):
         from inference.inference_dispatch import advance
         from scores.result_collection import _download
         with tempfile.TemporaryDirectory(prefix='aml-worker-test-') as root:
             settings, s3 = self.publication_setup(root)
             remote, states = self.inference_remote(s3)
             advance(self.admin, self.execution, root, settings, s3, transport=remote)
-            states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('COMPLETED', 2)
             def corrupt(client, bucket, descriptor, path):
                 if '/BINARY/' in descriptor['key']:
                     client.objects[descriptor['key']] = b'corrupt'
@@ -977,9 +1077,8 @@ class FrozenInputPostgresTests(unittest.TestCase):
             with patch('scores.result_collection._download', side_effect=corrupt):
                 self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 77)
             self.assertEqual(self.admin.execute("SELECT phase,status,error_code FROM analysis.model_tasks WHERE run_id=%s AND model_kind='BINARY'", (self.run,)).fetchone(), ('COLLECT', 'FAILED', 'RESULT_INVALID'))
-            self.assertEqual(self.admin.execute("SELECT status FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone()[0], 'SUCCEEDED')
             self.assertIsNone(self.admin.execute("SELECT 1 FROM analysis.stage_results WHERE run_id=%s AND stage='INFERENCE'", (self.run,)).fetchone())
-            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 1)
 
     def test_result_validation_rejects_invalid_probabilities_ids_and_schema(self):
         import pyarrow as pa
@@ -1001,13 +1100,8 @@ class FrozenInputPostgresTests(unittest.TestCase):
                     pq.write_table(table, path)
                     with self.assertRaises(ProtocolError):
                         _stage(self.admin, self.execution, 'BINARY', path, 3, 'INFERENCE')
-            types = calculate(build_targets(self.ids), 'type', model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)
-            types = types.set_column(1, 'p_0', pa.array([1.0]*3))
-            pq.write_table(types, path)
-            with self.assertRaises(ProtocolError):
-                _stage(self.admin, self.execution, 'TYPE', path, 3, 'INFERENCE')
 
-    def test_collection_transient_retry_does_not_rerun_successful_model(self):
+    def test_collection_transient_retry_does_not_rerun_the_model(self):
         from inference.inference_dispatch import advance
         from botocore.exceptions import EndpointConnectionError
         from scores.result_collection import _download
@@ -1015,17 +1109,16 @@ class FrozenInputPostgresTests(unittest.TestCase):
             settings, s3 = self.publication_setup(root)
             remote, states = self.inference_remote(s3)
             advance(self.admin, self.execution, root, settings, s3, transport=remote)
-            states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('COMPLETED', 2)
             def unavailable(client, bucket, descriptor, path):
                 if '/BINARY/' in descriptor['key']:
                     raise EndpointConnectionError(endpoint_url='https://objects.example')
                 _download(client, bucket, descriptor, path)
             with patch('scores.result_collection._download', side_effect=unavailable):
                 self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 76)
-            peer = self.admin.execute("SELECT result_artifact FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone()[0]
             self.make_observations_due()
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
-            self.assertEqual(self.admin.execute("SELECT result_artifact FROM analysis.model_tasks WHERE run_id=%s AND model_kind='TYPE'", (self.run,)).fetchone()[0], peer)
+            self.assertEqual(len(self.submissions), 1)
 
     def test_percentile_ties_have_equal_rank_and_threshold_count_uses_raw_score(self):
         from scores.result_collection import save_scores
@@ -1043,7 +1136,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             settings, s3 = self.publication_setup(root)
             remote, states = self.inference_remote(s3)
             advance(self.admin, self.execution, root, settings, s3, transport=remote)
-            states.update(BINARY=('COMPLETED', 2), TYPE=('COMPLETED', 2))
+            states['BINARY'] = ('COMPLETED', 2)
             with patch('scores.result_collection._stage', side_effect=SystemExit(74)), self.assertRaises(SystemExit):
                 advance(self.admin, self.execution, root, settings, s3, transport=remote)
             with self.assertRaises(StaleExecution):
@@ -1052,7 +1145,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
             self.admin.execute('UPDATE analysis.jobs SET execution_id=%s WHERE job_id=%s', (token, self.job))
             self.execution = InputExecution(self.job, self.run, token)
             self.assertEqual(advance(self.admin, self.execution, root, settings, s3, transport=remote), 0)
-            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 2)
+            self.assertEqual(self.admin.execute('SELECT count(*) FROM analysis.model_requests WHERE run_id=%s', (self.run,)).fetchone()[0], 1)
 
     def test_unrelated_scored_transaction_cannot_be_overwritten(self):
         from scores.result_collection import save_scores
@@ -1099,11 +1192,11 @@ class FrozenInputPostgresTests(unittest.TestCase):
                 return httpx.Response(202, json={**calls[-1], 'status': 'ACCEPTED', 'revision': 1})
             settings = replace(settings, api_url='http://127.0.0.1:8090', allow_loopback=True)
             advance_inference(self.admin, self.execution, root, settings, s3, transport=httpx.MockTransport(remote))
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 1)
             self.assertEqual({x['request_id'] for x in calls}, {str(x[1]) for x in before})
             self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s "
                              "AND phase='WAIT_REMOTE' AND status='WAITING' AND remote_deadline_at IS NOT NULL "
-                             "AND binding ? 'placeholder_recovery'", (self.run,)).fetchone()[0], 2)
+                             "AND binding ? 'placeholder_recovery'", (self.run,)).fetchone()[0], 1)
             with self.assertRaises(self.psycopg.errors.RaiseException):
                 self.recover_placeholder()
             self.admin.execute('ROLLBACK')
@@ -1121,7 +1214,7 @@ class FrozenInputPostgresTests(unittest.TestCase):
                 self.admin.execute('ROLLBACK')
                 self.assertEqual(self.admin.execute("SELECT count(*) FROM analysis.model_tasks WHERE run_id=%s "
                                  "AND phase='WAIT_REMOTE' AND NOT binding ? 'placeholder_recovery'",
-                                 (self.run,)).fetchone()[0], 2)
+                                 (self.run,)).fetchone()[0], 1)
 
 
 if __name__ == "__main__":

@@ -13,24 +13,25 @@
 | ⑥ | 모델 추론 | `inference/` (상대편은 `backend/inference-server`) | `analysis_entry.py --stage INFERENCE` |
 | ⑦ | 점수 저장 | `scores/` | `analysis_entry.py --stage SCORES` |
 | ⑧ | Alert 구성 | `alerts/` | `analysis_entry.py --stage ALERTS` |
+| ⑨ | Alert 유형 판정 | `alert_types/` | `analysis_entry.py --stage ALERT_TYPES` |
 
-`models/<모델이름>/`에는 버전(`spec.py`)과 입력 만들기(`build_input.py`)만 있고, `models/registry.py`가 모델 종류(이진·유형)별로 어느 버전을 쓸지 정한다. ⑤가 `build_input`을 부른다. 같은 버전의 모델 실행(`model.py`)은 추론 서버의 `models/`에 있다. 분석 단계는 `analysis_entry.py`의 `STAGES` 표가 각 폴더의 `run(connection, execution, context)`로 연결한다.
+`models/<모델이름>/`에는 버전(`spec.py`)과 입력 만들기(`build_input.py`)만 있고, `models/registry.py`가 모델 종류(이진 `BINARY`·Alert 유형 `ALERT_TYPE`)별로 어느 버전을 쓸지 정한다. ⑤가 `build_input`을 부른다. 같은 버전의 모델 실행(`model.py`)은 추론 서버의 `models/`에 있다. 분석 단계는 `analysis_entry.py`의 `STAGES` 표가 각 폴더의 `run(connection, execution, context)`로 연결한다.
 
-②적재 완료 대기(WAIT_INGEST)·④분석 입력 고정(FREEZE_INPUT)·⑨Alert 공개(COMPLETE)는 Spring(`analysis`, `analysis.freeze`, `analysis.publish`)이 맡는다. 여러 단계가 함께 쓰는 실행 식별·전송 형식·원문 보호·점수 공통 검사·모델 오류 계약·실행 잠금은 `common/`, DB 관리 도구(`configure_analysis_db.py`, `*.sql`)는 루트, 오프라인 평가는 `tools/`, 테스트는 `tests/`다. import는 worker 루트 기준 패키지 경로(`from alerts.flow_graph import FlowIndex`)를 쓴다. 테스트는 api-server 폴더에서 `python -B -m unittest discover -s worker -p "test_*.py"`로 실행한다.
+②적재 완료 대기(WAIT_INGEST)·④분석 입력 고정(FREEZE_INPUT)·⑩Alert 공개(COMPLETE)는 Spring(`analysis`, `analysis.freeze`, `analysis.publish`)이 맡는다. 여러 단계가 함께 쓰는 실행 식별·전송 형식·원문 보호·점수 공통 검사·모델 오류 계약·실행 잠금은 `common/`, DB 관리 도구(`configure_analysis_db.py`, `*.sql`)는 루트, 오프라인 평가는 `tools/`, 테스트는 `tests/`다. import는 worker 루트 기준 패키지 경로(`from alerts.flow_graph import FlowIndex`)를 쓴다. 테스트는 api-server 폴더에서 `python -B -m unittest discover -s worker -p "test_*.py"`로 실행한다.
 
 ### 모델과 임시 추론
 
-새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB)이다. 백엔드는 대상 `tx_id`와 재료(`features/materials.py`)만 보내고, 피처·그래프·점수는 추론 서버 `models/multi_fraudgt_hgb`가 만든다. 새 실행의 첫 바인딩 때 `analysis.jobs.threshold_value`를 권장값 0.194997844(`models/multi_fraudgt_hgb/spec.py`의 `RECOMMENDED_THRESHOLD`, 임계값을 바꾸는 유일한 곳)로 기록한다. 유형 모델은 `demo-random-v1/demo-input-v1` 임시 변환기다. 임시 변환기의 입력은 TARGET의 `tx_id,demo_value`, 출력은 `tx_id,p_laundering` 또는 `tx_id,p_0,...,p_8`이다. 라벨·패턴 대응표를 읽지 않는다. 이진 값은 [0,1) 균등 난수, 유형 값은 9개 균등 난수를 합계1로 정규화한다. 거래 ID·모델 종류·버전별 seed로 재시도·순서·분할에 무관한 값을 만든다. 탐지 성능을 의미하지 않는다.
+새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB)이다. 백엔드는 대상 `tx_id`와 재료(`features/materials.py`)만 보내고, 피처·그래프·점수는 추론 서버 `models/multi_fraudgt_hgb`가 만든다. 새 실행의 첫 바인딩 때 `analysis.jobs.threshold_value`를 권장값 0.194997844(`models/multi_fraudgt_hgb/spec.py`의 `RECOMMENDED_THRESHOLD`, 임계값을 바꾸는 유일한 곳)로 기록한다. Alert 유형 모델은 `s14-alert-type-v1`(팀원 ExtraTrees S14-train, 추론 서버 `models/s14_alert_type`)이다. 거래가 아니라 Alert 하나의 핵심 거래(SEED·CONNECTION) 묶음을 판정해 6유형(FAN_OUT·FAN_IN·CYCLE·SCATTER_GATHER·GATHER_SCATTER·RANDOM) 확률을 준다. 테스트용 `demo-random-v1`은 이진 값을 [0,1) 균등 난수로, Alert 유형 값을 6개 균등 난수를 합계 1로 정규화해 만든다. 탐지 성능을 의미하지 않는다.
 
 - API와 추론 서버를 함께 배포한다. CSV를 다시 만들 필요는 없다.
 - 기존 일반 더미 바인딩은 유지한다. 삭제된 demo-labels 버전의 미완료 실행은 새 실행이 필요하며 완료 이력은 그대로 둔다.
 - 모델을 바꿀 때는 등록표와 추론 서버 모델 폴더만 바꾼다. 요청·재료·결과 전달과 검증 구조는 유지한다.
 
 연결 범위는 입력 준비 → S3 게시 → 추론 API → 결과 수집/검증 → 점수 DB 저장이다.
-유형 모델은 이진 결과가 의심(`p_laundering>=analysis.jobs.threshold_value`, 의심 판정과 같은 값)인 TARGET만 판정한다. 그래서 FEATURES는 이진 입력만 만들고, 유형 입력은 INFERENCE에서 이진 결과를 수집한 뒤 만든다(`features/prepare_features.py` `prepare_type`). 의심 TARGET이 없으면 유형 요청 없이 끝나고, 이진 정상 거래의 `analysis.scores` 유형 열은 비어 있다.
-Spring은 GET으로 상태를 확인한다. 콜백 환경변수는 비워 둔다. 점수 저장 다음 ALERTS에서
-구조 관계 기반 블록 근거를 저장한 뒤 `COMPLETE / COMPLETED`로 종료한다. 현재 모델은 demo이며
-실제 GNN의 탐지 성능을 검증한 것은 아니다.
+`analysis.scores`에는 이진 결과만 있다. ALERTS가 Alert 구성을 준비하면 ALERT_TYPES(`alert_types/alert_type_inference.py`)가 핵심 거래가 있는 계획마다 `alert_key`(plan_key+1)와 핵심 거래 `tx_id`를 한 요청으로 보낸다. 원장 사본은 이진 요청이 옮긴 위치를 그대로 쓰고(`current`), 서버 사본이 다르면(REPLICA_MISMATCH) 전체 입력으로 다시 보낸다. 새 대상이 없어 이진 모델을 건너뛴 실행은 Alert 유형 요청이 사본을 옮긴다. 결과(가장 높은 유형·그 확률·6유형 확률·모델 버전)는 `analysis.alert_plans`에 붙고, Spring이 Alert 버전과 함께 공개한다. 판정할 Alert가 없으면 요청 없이 끝난다. 결과가 잘못되면 공개를 멈추고 같은 밤 안에 자동 재시도하며, 재시도가 다 실패하면 실패로 남아 재개 시 유형 판정부터 다시 한다.
+Spring은 GET으로 상태를 확인한다. 콜백 환경변수는 비워 둔다. ALERT_TYPES가 끝나면 `COMPLETE / COMPLETED`로 종료한다.
+
+직원이 거래를 빼거나 옮기면 Spring이 구성이 바뀐 Alert만 `alert_type_rejudge_entry.py --request FILE --result FILE`(`alert_types/alert_type_rejudge.py`)로 다시 판정한다. 요청 파일은 Alert마다 현재 핵심 `tx_id`와, Spring이 고른 주변 거래 `contextTxIds`(핵심 계좌 소유주들의 판정일 앞 거래)다. 원장 사본 대신 그 거래와 계좌를 재료(`transactions`·`accounts`)로 싣고 같은 S3 입력 묶음·PUT·GET 길로 보낸 뒤 결과를 기다려 결과 파일에 Alert별 6유형 확률을 쓴다. DB에는 쓰지 않는다. 종료 코드 0 성공, 65 잘못된 요청·서버 실패, 77 그 밖의 실패.
 
 ## DB 역할과 초기 구조
 

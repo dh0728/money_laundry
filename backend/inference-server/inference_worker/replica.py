@@ -3,8 +3,9 @@
 Each request names the ledger position (seq) it was frozen at and the number of transactions
 frozen there (rows). A "full" request replaces the copy with the files it carries; a "delta"
 request carries only what changed since base_seq (new or changed transactions, and removed
-tx_ids) and applies only on top of exactly that base. A result whose row count differs from
-rows is never installed.
+tx_ids) and applies only on top of exactly that base; a "current" request carries no files and
+uses the copy only when it is already at seq (another request of the same run moved it). A
+result whose row count differs from rows is never installed.
 
 The copy is a list of immutable Parquet parts named in current.json. A delta that only adds
 transactions appends one part, so a day costs the size of that day; a delta that removes or
@@ -26,6 +27,8 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+# Files a request carries to move the copy: the materials and the tx_ids removed since base_seq.
+REPLICA_FILES = ("transactions", "accounts", "removed")
 # Accounts parts are merged into one once there are more than this many.
 ACCOUNT_PARTS = 32
 
@@ -77,6 +80,12 @@ class Ledger:
 
     def accounts(self):
         return _latest_accounts([pq.read_table(self._path(name)) for name in self.state["accounts"]])
+
+    def files(self):
+        """Paths of the transactions parts and of the accounts parts (a later account part wins),
+        for a model that reads only the rows it needs."""
+        return ([self._path(name) for name in self.state["parts"]],
+                [self._path(name) for name in self.state["accounts"]])
 
     def changed(self):
         """Transactions and accounts the last change added: a model following the copy from
@@ -164,6 +173,11 @@ class Replica:
         """
         state = self.current()
         mode, base, seq, rows = replica["mode"], replica["base_seq"], replica["seq"], replica["rows"]
+        if mode == "current":
+            # No files: only the copy already at this position (another request of the run moved it).
+            if state is None or state["seq"] != seq or state["rows"] != rows:
+                raise ReplicaMismatch()
+            return Ledger(self.root, state)
         if mode == "delta" and state is not None and state["seq"] == seq:
             # The other model kind of the same run already applied this position.
             if state["rows"] != rows:

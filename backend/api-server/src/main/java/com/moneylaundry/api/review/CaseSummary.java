@@ -4,37 +4,9 @@ import com.moneylaundry.api.common.BusinessTime;
 import java.math.BigDecimal;
 import java.util.*;
 
-/** Summaries of observed evidence, never probabilities of an entire case. */
+/** Summaries of observed evidence. The Alert type is the Alert type model's, kept on the Alert. */
 public final class CaseSummary {
   private CaseSummary() {}
-
-  public static final String[] TYPES = {
-    "NON_PATTERN",
-    "Fan-out",
-    "Fan-in",
-    "Gather-scatter",
-    "Scatter-gather",
-    "Cycle",
-    "Random",
-    "Bipartite",
-    "Stack"
-  };
-
-  public static int type(Map<String, Object> scores) {
-    int best = 0;
-    for (int i = 1; i < 9; i++) if (score(scores, "p_" + i) > score(scores, "p_" + best)) best = i;
-    return best;
-  }
-
-  /** Small floor so one zero probability does not zero out the whole product. */
-  static final double TYPE_EPSILON = 1e-6;
-
-  /** Top class among NON_PATTERN and the six pattern types; Bipartite and Stack are left out. */
-  static int seedType(Map<String, Object> scores) {
-    int best = 0;
-    for (int i = 1; i <= 6; i++) if (score(scores, "p_" + i) > score(scores, "p_" + best)) best = i;
-    return best;
-  }
 
   static double score(Map<String, Object> s, String name) {
     return s.get(name) instanceof Number n ? n.doubleValue() : 0;
@@ -98,7 +70,7 @@ public final class CaseSummary {
             (a, b) -> "SUBJECT".equals(b.get("reviewRole")) ? b : a);
     Map<String, BigDecimal> totals = new TreeMap<>();
     Map<String, BigDecimal> received = new HashMap<>(), paid = new HashMap<>();
-    Map<String, Integer> formats = new TreeMap<>(), types = new TreeMap<>(), days = new TreeMap<>();
+    Map<String, Integer> formats = new TreeMap<>(), days = new TreeMap<>();
     Map<String, BigDecimal> dayAmounts = new TreeMap<>();
     BigDecimal totalAmountUsd = BigDecimal.ZERO;
     boolean usdComplete = true;
@@ -106,9 +78,6 @@ public final class CaseSummary {
     // 씨앗을 누가 골랐는가: 모델과 룰 둘 다 / 모델만(씨앗 보강 포함) / 룰만
     int bothSeeds = 0, modelSeeds = 0, ruleSeeds = 0;
     double risk = 0;
-    int typedSeeds = 0;
-    int[] seedTops = new int[7];
-    double[] logProducts = new double[7];
     String first = null, last = null;
     for (var m : unique.values()) {
       var t = ReviewJson.object(m.get("transaction"));
@@ -129,16 +98,7 @@ public final class CaseSummary {
           case "RULE" -> ruleSeeds++;
           default -> modelSeeds++; // MODEL · PROMOTED, 그리고 출처를 붙이지 않은 거래
         }
-        if (scores != null) {
-          risk = Math.max(risk, score(scores, "p_laundering"));
-          int top = seedType(scores);
-          if (top > 0) {
-            typedSeeds++;
-            seedTops[top]++;
-            for (int i = 1; i <= 6; i++)
-              logProducts[i] += Math.log(score(scores, "p_" + i) + TYPE_EPSILON);
-          }
-        }
+        if (scores != null) risk = Math.max(risk, score(scores, "p_laundering"));
       }
       if (!"SUBJECT".equals(m.get("reviewRole"))) continue;
       String at = t.get("occurredAt").toString();
@@ -155,14 +115,7 @@ public final class CaseSummary {
         String day = java.time.Instant.parse(at).atZone(BusinessTime.KST).toLocalDate().toString();
         days.merge(day, 1, Integer::sum);
         dayAmounts.merge(day + "|" + pc, p, BigDecimal::add);
-        if (scores != null) types.merge(TYPES[type(scores)], 1, Integer::sum);
       }
-    }
-    List<Integer> winners = new ArrayList<>();
-    if (typedSeeds > 0) {
-      double best = Double.NEGATIVE_INFINITY;
-      for (int i = 1; i <= 6; i++) best = Math.max(best, logProducts[i]);
-      for (int i = 1; i <= 6; i++) if (logProducts[i] == best) winners.add(i);
     }
     var net = new TreeMap<String, BigDecimal>(received);
     paid.forEach((k, v) -> net.merge(k, v.negate(), BigDecimal::add));
@@ -194,14 +147,6 @@ public final class CaseSummary {
     seedSources.put("rule", ruleSeeds);
     out.put("seedSources", seedSources);
     out.put("riskScore", risk);
-    out.put(
-        "primaryType",
-        winners.isEmpty() ? "패턴 미특정" : winners.size() > 1 ? "혼합" : TYPES[winners.getFirst()]);
-    out.put(
-        "typeShare",
-        seeds == 0
-            ? null
-            : (double) (winners.size() == 1 ? seedTops[winners.getFirst()] : 0) / seeds);
     out.put("amountsByCurrency", totals);
     out.put("firstTxAt", first);
     out.put("lastTxAt", last);
@@ -227,7 +172,6 @@ public final class CaseSummary {
     out.put("paymentFormats", formats);
     out.put("dailySuspiciousCount", days);
     out.put("dailySuspiciousAmount", dayAmounts);
-    out.put("typeDistribution", types);
     return out;
   }
 }

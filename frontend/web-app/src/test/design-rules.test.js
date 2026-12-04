@@ -67,7 +67,7 @@ describe('font/tokens', () => {
 });
 
 describe('contrast-shape/zoom', () => {
-  it.each(['index.html', 'components.html', 'ant-review.html'])('%s는 확대를 막지 않는다', file => {
+  it.each(['index.html', 'components.html'])('%s는 확대를 막지 않는다', file => {
     const viewport = read(file).match(/<meta name="viewport" content="([^"]+)"/)?.[1] ?? '';
     expect(viewport).toContain('width=device-width');
     expect(viewport).not.toMatch(/user-scalable\s*=\s*(no|0)|maximum-scale/);

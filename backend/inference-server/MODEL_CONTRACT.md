@@ -6,11 +6,11 @@
 
 모델은 이 추론 서버 폴더(backend/inference-server)에만 있다. 모델 하나는 `models/<모델이름>/` 폴더 하나로 `spec.py`(버전·지원 여부)와 `model.py`(입력 → 점수 표, `calculate`·`validate_scores`)를 두고 `models/registry.py`에 등록한다. 같은 버전의 입력 만들기(`build_input.py`)와 등록은 백엔드 `backend/api-server/worker/models/`에 있다. 추론 워커는 `inference_worker/model_adapter.py`의 `run_model(targets, model_kind, *, model_version, feature_version)`으로 요청 버전에 맞는 패키지의 `calculate`를 부르고 예외를 아래 규약으로 바꾼다. 실제 모델은 새 폴더의 `model.py`에 입력 검증 → 로딩 → 추론 → 후처리를 넣는다. 테스트 프로그램을 참조하거나 실행하지 않는다.
 
-- `model_kind`: `binary` 또는 `type`. 외부 요청 API에서는 BINARY/TYPE이다.
-- 입력: 파일 이름 → PyArrow Table 묶음(`targets`, `transactions`, `accounts`, README "받는 입력"). 대상 ID만 쓰는 모델은 `calculate(targets, ...)`로 `targets`만 받고, 재료를 쓰는 모델은 `calculate_inputs(inputs, model_kind, *, model_version, feature_version)`을 정의해 묶음 전체를 받는다. 피처·그래프는 모델이 재료에서 직접 만든다.
-- 원장 사본이 있는 요청(README "원장 사본")에서 모델 모듈이 `USES_LEDGER = True`를 선언하면 묶음은 `targets`와 `ledger`(`inference_worker.replica.Ledger`: 위치 `seq`, 마지막 변경 `change`, `changed()`·`transactions()`·`accounts()`·`model_dir(name)`)다. 모델은 `model_dir`에 자기 상태를 두고 사본을 따라갈 수 있다. 선언하지 않은 모델은 사본에서 읽은 고정 입력 전체를 받는다. 모델은 사본 잠금 안에서 실행된다.
-- 신규 실행은 이진 모델이 multi280_hgb36_v1/materials-v1(팀원 Multi-FraudGT + HGB), 유형 모델이 demo-random-v1/demo-input-v1이다(백엔드 `worker/models/registry.py`의 기본값). 기존 demo-random-v1·demo-calculator-v1 바인딩도 지원한다. 라벨 기반 demo-labels 버전은 지원하지 않는다. 허용 버전은 등록표에 있는 패키지의 `spec.supported_versions`로 정해지고, 대상 tx_id·확률 범위 같은 공통 결과 검사는 `common/score_contract.py`가 한다. 이 문서만 적용했다고 실제 모델 연결이 완료되는 것은 아니다.
-- 성공: BINARY는 tx_id(int64), p_laundering(float64), TYPE은 tx_id(int64), p_0..p_8(float64)의 PyArrow Table 반환. 현재 시연 계약은 대상 tx_id 집합 정확히 일치, 중복/NULL 없음, 유한한 [0,1] 확률, TYPE 합 허용오차 1e-9를 요구한다.
+- `model_kind`: `binary`(거래별 자금세탁 확률) 또는 `alert_type`(Alert별 유형 확률). 외부 요청 API에서는 BINARY/ALERT_TYPE이다.
+- 입력: 파일 이름 → PyArrow Table 묶음(`targets`, `transactions`, `accounts`, Alert 유형 요청은 `alert_transactions`도. README "받는 입력"). 대상 ID만 쓰는 모델은 `calculate(targets, ...)`로 `targets`만 받고, 재료를 쓰는 모델은 `calculate_inputs(inputs, model_kind, *, model_version, feature_version)`을 정의해 묶음 전체를 받는다. 피처·그래프는 모델이 재료에서 직접 만든다.
+- 원장 사본이 있는 요청(README "원장 사본")에서 모델 모듈이 `USES_LEDGER = True`를 선언하면 묶음은 `targets`(와 `alert_transactions`)와 `ledger`(`inference_worker.replica.Ledger`: 위치 `seq`, 마지막 변경 `change`, `changed()`·`transactions()`·`accounts()`·`files()`·`model_dir(name)`)다. 모델은 `model_dir`에 자기 상태를 두고 사본을 따라갈 수 있다. 선언하지 않은 모델은 사본에서 읽은 고정 입력 전체를 받는다. 모델은 사본 잠금 안에서 실행된다.
+- 신규 실행은 이진 모델이 multi280_hgb36_v1/materials-v1(팀원 Multi-FraudGT + HGB), Alert 유형 모델이 et-s14-train-v1/alert-ledger-v1(팀원 ExtraTrees S14-train)이다(백엔드 `worker/models/registry.py`의 기본값). 기존 demo-random-v1·demo-calculator-v1 바인딩도 지원한다. 라벨 기반 demo-labels 버전은 지원하지 않는다. 허용 버전은 등록표에 있는 패키지의 `spec.supported_versions`로 정해지고, 대상 tx_id·확률 범위 같은 공통 결과 검사는 `common/score_contract.py`가 한다. 이 문서만 적용했다고 실제 모델 연결이 완료되는 것은 아니다.
+- 성공: BINARY는 tx_id(int64), p_laundering(float64), ALERT_TYPE은 alert_key(int64)와 모델이 정한 순서의 유형 코드 열(float64, `common/score_contract.py`의 ALERT_TYPES 중 서로 다른 2개 이상)의 PyArrow Table 반환. 대상 키 집합 정확히 일치, 중복/NULL 없음, 유한한 [0,1] 확률, ALERT_TYPE 행 합 허용오차 1e-9를 요구한다.
 - 모델은 S3 전송·Spring 호출·자동 재시도를 수행하지 않는다. 파일 저장/검증/전송과 재시도는 워커 책임이다. 일부 결과만 만든 상태를 성공으로 반환하지 않는다.
 
 ## 실패 반환
@@ -57,7 +57,7 @@ raise ModelExecutionError("GPU_OUT_OF_MEMORY", "INFERENCE") from None
 ## 워커의 재시도·상태 관리
 
 - 실행 식별자는 기존 job/run/model/request/round를 유지한다. 자동 재시도로 새 요청·회차나 다른 입력을 만들지 않는다.
-- 재시도 횟수는 모델별로 관리한다. BINARY 성공 후 TYPE 실패이면 TYPE만 재시도한다. 두 모델 실패도 곧바로 입력 문제로 판정하지 않는다.
+- 재시도 횟수는 모델별로 관리한다. BINARY 성공 후 ALERT_TYPE 실패이면 ALERT_TYPE만 재시도한다. 두 모델 실패도 곧바로 입력 문제로 판정하지 않는다.
 - GET 상태의 attempts는 자식 프로세스 시작 횟수, model_failures는 모델 실패 수, transfer_failures는 일시적 파일 전송 실패 수다. 재시도 대기는 RETRY_WAIT와 retry_at(UTC Unix seconds), 실패 내용은 failure로 반환한다.
 - failure는 domain(MODEL/TRANSFER/WORKER), error_code, action, attempt 및 모델 실패인 경우 model_error를 담는다. 자동 재시도 대기의 action은 NONE이다. 최종 FAILED의 action은 외부에서 확인할 조치를 뜻하며 실제 재전송 명령이 아니다.
 - 시도별 오류·카운터·예약 시각은 추론 워커 SQLite에 보존한다. 같은 요청 재접수나 재시작으로 실패 횟수를 초기화하지 않는다. 최종 실패의 명시 재개는 상위 실행 관리에서 다루며 자동 새 회차는 만들지 않는다.

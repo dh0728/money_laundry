@@ -92,7 +92,7 @@ class AiSummaryApiTests {
       t.put("paymentCurrency", "USD");
       t.put("receivingCurrency", "USD");
       t.put("paymentFormat", "ACH");
-      t.put("scores", Map.of("p_laundering", .9, "p_0", .1, "p_1", .9));
+      t.put("scores", Map.of("p_laundering", .9));
       items.add(t);
       jdbc.update(
           "insert into ledger.transactions(tx_id,occurred_at,from_account_id,to_account_id,amount_received,receiving_currency,amount_paid,payment_currency,payment_format,amount_usd,fx_rate_version,business_date) overriding system value values(?,'2023-09-01',?,?,100,'USD',100,'USD','ACH',100,'fx_rates_usd_v1','2023-09-01')",

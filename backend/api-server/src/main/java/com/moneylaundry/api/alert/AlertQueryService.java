@@ -258,6 +258,7 @@ public class AlertQueryService {
             .findFirst()
             .orElse(null));
     result.put("publishedVersion", row.get("published_version"));
+    result.put("alertType", com.moneylaundry.api.review.AlertTypeView.of(row));
     result.put("reviewStartedAt", instant(row.get("review_started_at")));
     result.put(
         "canonicalAlertId",

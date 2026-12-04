@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moneylaundry.api.TestcontainersConfiguration;
 import com.moneylaundry.api.analysis.AnalysisScheduler;
 import java.util.*;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -78,7 +79,7 @@ class ReviewWorkflowTests {
       t.put("paymentCurrency", "USD");
       t.put("receivingCurrency", "USD");
       t.put("paymentFormat", "ACH");
-      t.put("scores", Map.of("p_laundering", .9, "p_0", .1, "p_1", .9));
+      t.put("scores", Map.of("p_laundering", .9));
       items.add(t);
     }
     jdbc.update(
@@ -794,5 +795,142 @@ class ReviewWorkflowTests {
               job);
           jdbc.update("update analysis.jobs set current_run_id=? where job_id=?", next, job);
         });
+  }
+
+  /** 재판정 상태와 유형 열. */
+  Map<String, Object> typeOf(long alert) {
+    return jdbc.queryForMap(
+        "select type_code,type_probability,type_model_version,type_status,type_request from review.alerts where alert_id=?",
+        alert);
+  }
+
+  /** 워커 대역: 받은 요청을 기록하고, answer 가 돌려준 결과(null 이면 결과 파일 없음)를 쓴다. 프로세스는 바로 끝나는 java -version 이다. */
+  AlertTypeRejudge rejudge(
+      java.nio.file.Path storage,
+      List<Map<String, Object>> received,
+      java.util.function.Function<Map<String, Object>, Map<String, Object>> answer) {
+    var worker =
+        org.mockito.Mockito.mock(com.moneylaundry.api.analysis.worker.PythonAnalysisExecutor.class);
+    var json = new tools.jackson.databind.ObjectMapper();
+    org.mockito.Mockito.when(worker.workerStorage()).thenReturn(storage);
+    org.mockito.Mockito.when(
+            worker.workerEntry(
+                org.mockito.ArgumentMatchers.eq(AlertTypeRejudge.ENTRY),
+                org.mockito.ArgumentMatchers.anyList()))
+        .thenAnswer(
+            call -> {
+              List<String> args = call.getArgument(1);
+              @SuppressWarnings("unchecked")
+              Map<String, Object> request =
+                  json.readValue(new java.io.File(args.get(1)), Map.class);
+              received.add(request);
+              var result = answer.apply(request);
+              if (result != null) json.writeValue(new java.io.File(args.get(3)), result);
+              return new ProcessBuilder(
+                      ProcessHandle.current().info().command().orElseThrow(), "-version")
+                  .redirectErrorStream(true)
+                  .redirectOutput(ProcessBuilder.Redirect.DISCARD);
+            });
+    return new AlertTypeRejudge(
+        jdbc, worker, "https://inference.example", java.time.Duration.ofMinutes(1));
+  }
+
+  static Map<String, Object> judged(Map<String, Object> request, String top) {
+    var types = new ArrayList<Map<String, Object>>();
+    for (var alert : rows(request.get("alerts"))) {
+      var probabilities = new LinkedHashMap<String, Object>();
+      for (String code : AlertTypeView.CODES) probabilities.put(code, code.equals(top) ? .5 : .1);
+      types.add(Map.of("alertId", alert.get("alertId"), "probabilities", probabilities));
+    }
+    return Map.of(
+        "modelVersion", "test-type-v1", "requestId", UUID.randomUUID().toString(), "types", types);
+  }
+
+  @Test
+  void edited_alerts_alone_are_judged_again_and_a_stale_or_failed_result_keeps_the_type()
+      throws Exception {
+    long a = alert(l1, 1), b = alert(l1, 11), untouched = alert(l1, 21);
+    jdbc.update(
+        "update review.alerts set type_code='FAN_IN',type_probability=.4,type_model_version='night',type_probabilities='{\"FAN_OUT\":0.1,\"FAN_IN\":0.4,\"CYCLE\":0.1,\"SCATTER_GATHER\":0.1,\"GATHER_SCATTER\":0.1,\"RANDOM\":0.2}' where alert_id in (?,?)",
+        b,
+        untouched);
+    login("l1a");
+    send("/cases/" + a + "/transaction-edits", Map.of("txIds", List.of(1), "reason", "제외"))
+        .andExpect(status().isOk());
+    send(
+            "/cases/" + a + "/transaction-edits",
+            Map.of("txIds", List.of(2), "targetAlertId", b, "reason", "같은 흐름"))
+        .andExpect(status().isOk());
+    // 빼면 그 Alert 하나, 옮기면 두 Alert 가 재판정 대기가 된다. 앞의 유형은 그대로 보인다.
+    assertThat(typeOf(a)).containsEntry("type_status", "PENDING").containsEntry("type_request", 2L);
+    assertThat(typeOf(b))
+        .containsEntry("type_status", "PENDING")
+        .containsEntry("type_request", 1L)
+        .containsEntry("type_code", "FAN_IN");
+    assertThat(typeOf(untouched)).containsEntry("type_status", "JUDGED");
+    var alertType = object(boardCase(b).get("alertType"));
+    assertThat(alertType).containsEntry("code", "FAN_IN").containsEntry("status", "PENDING");
+
+    var storage = java.nio.file.Files.createTempDirectory("aml-rejudge-test-");
+    var received = new ArrayList<Map<String, Object>>();
+    // 첫 판정 중에 b 를 다시 고친 것으로 둔다. 그 결과는 버리고 새 구성으로 한 번 더 판정한다.
+    var first = new boolean[] {true};
+    rejudge(
+            storage,
+            received,
+            request -> {
+              if (first[0]) {
+                first[0] = false;
+                jdbc.update(
+                    "update review.alerts set type_status='PENDING',type_request=type_request+1 where alert_id=?",
+                    b);
+                return judged(request, "FAN_OUT");
+              }
+              return judged(request, "CYCLE");
+            })
+        .drain();
+    assertThat(received).hasSize(2);
+    for (var request : received) {
+      // a 에는 주변 거래(3)만 남아 판정할 것이 없다. b 만 핵심 거래와 함께 간다.
+      assertThat(rows(request.get("alerts")))
+          .singleElement()
+          .satisfies(
+              item -> {
+                assertThat(number(item.get("alertId"))).isEqualTo(b);
+                assertThat(item.get("txIds")).isEqualTo(List.of(2, 11, 12));
+              });
+      // 핵심 거래 계좌 소유주들의 모든 거래. 다른 Alert 의 거래(21~23)는 계좌가 달라 빠진다.
+      assertThat(request.get("contextTxIds"))
+          .asInstanceOf(InstanceOfAssertFactories.list(Integer.class))
+          .containsExactlyInAnyOrder(1, 2, 3, 11, 12, 13);
+      assertThat(request.get("runId")).isEqualTo(run.toString());
+    }
+    assertThat(typeOf(a)).containsEntry("type_status", "JUDGED").containsEntry("type_code", null);
+    assertThat(typeOf(b))
+        .containsEntry("type_status", "JUDGED")
+        .containsEntry("type_code", "CYCLE")
+        .containsEntry("type_model_version", "test-type-v1")
+        .containsEntry("type_request", 2L);
+    assertThat(((Number) typeOf(b).get("type_probability")).doubleValue()).isEqualTo(.5);
+    assertThat(typeOf(untouched)).containsEntry("type_code", "FAN_IN");
+    try (var left = java.nio.file.Files.list(storage.resolve("rejudge-requests"))) {
+      assertThat(left).isEmpty(); // 요청 파일은 남기지 않는다.
+    }
+
+    // 결과가 없거나 보낸 Alert 와 맞지 않으면 재판정 실패로 두고 앞의 유형을 그대로 보인다.
+    var answers =
+        List.<java.util.function.Function<Map<String, Object>, Map<String, Object>>>of(
+            request -> null, request -> Map.of("modelVersion", "test-type-v1", "types", List.of()));
+    for (int i = 0; i < answers.size(); i++) {
+      var answer = answers.get(i);
+      send("/cases/" + b + "/transaction-edits", Map.of("txIds", List.of(11 + i), "reason", "제외"))
+          .andExpect(status().isOk());
+      rejudge(storage, new ArrayList<>(), answer).drain();
+      assertThat(typeOf(b))
+          .containsEntry("type_status", "FAILED")
+          .containsEntry("type_code", "CYCLE");
+      assertThat(object(boardCase(b).get("alertType"))).containsEntry("status", "FAILED");
+    }
+    org.springframework.util.FileSystemUtils.deleteRecursively(storage);
   }
 }

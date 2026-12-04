@@ -4,6 +4,7 @@ import { wasPreviewCaseRead } from './case-read-state.js';
 import { currentPreviewUser } from '../auth/preview-session-user.js';
 import { applyCandidateCounts } from './case-candidates.js';
 import { seedOrigin } from './seed-origin.js';
+import { alertTypePattern, episodeTypeNames } from './alert-type.js';
 
 // 서버의 사건·거래를 화면이 읽는 행 모양으로 바꾼다. 화면 코드는 이 모양만 안다.
 const kstParts = new Intl.DateTimeFormat('sv-SE', {
@@ -62,6 +63,7 @@ export function liveCaseSignatures() {
   return new Map((board?.cases ?? []).map(item => [caseKey(item.kind, item.caseId), [
     item.status, item.outcome, item.assigneeId, item.readAt, item.reviewStartedAt, item.closedAt, item.episodeId,
     item.dueOn, item.members?.length, item.edits?.length, item.judgment?.id,
+    item.alertType?.code, item.alertType?.status,
   ].join('|')]));
 }
 
@@ -102,7 +104,8 @@ function caseRow(item, transactions, userId, codes) {
     return [{ ...record, verdict, status: member.state === 'PENDING' ? status : '처리 완료', reviewRole: member.reviewRole }];
   });
   const createdAt = item.createdAt;
-  const share = item.summary.typeShare;
+  // Alert 는 자기 유형, Episode 는 묶인 Alert 들의 유형을 보인다.
+  const patterns = item.kind === 'EPISODE' ? episodeTypeNames(item.alertTypes) : undefined;
   const assigned = item.assigneeId === userId;
   return {
     code, kind: item.kind === 'EPISODE' ? 'Episode' : 'Alert',
@@ -115,7 +118,9 @@ function caseRow(item, transactions, userId, codes) {
     score: Math.round((item.summary.riskScore ?? 0) * 100),
     // 씨앗을 누가 골랐는가. 배지(룰 일치 · 룰 단독)와 검토 우선순 · 씨앗 출처 필터가 쓴다.
     seedSources: item.summary.seedSources, seedOrigin: seedOrigin(item.summary.seedSources),
-    pattern: `${item.summary.primaryType}${share == null ? '' : ` ${Math.round(share * 100)}%`}`,
+    pattern: item.kind === 'EPISODE' ? patterns.join(' · ') || undefined : alertTypePattern(item.alertType),
+    ...(patterns && { patterns }),
+    ...(item.kind === 'ALERT' && item.alertType && { alertType: item.alertType }),
     related,
     relatedAccounts: new Set(related.flatMap(record => [record.account, record.counterparty])).size,
     amountByCurrency: Object.fromEntries(Object.entries(item.summary.amountsByCurrency ?? {})

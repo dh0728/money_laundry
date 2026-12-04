@@ -104,20 +104,6 @@ export function transactionFlow(data) {
     const suspectNode = flow.node('이상', 2, suspicious, flowColors.suspect,
       { ratio: share(suspicious, total) });
     flow.link(totalNode, suspectNode, suspicious, { weight: suspicious * scale });
-    const patterns = data.patterns.filter(row => row.count > 0).sort((a, b) => b.count - a.count);
-    const patternTotal = patterns.reduce((sum, row) => sum + row.count, 0);
-    if (patternTotal < suspicious) {
-      const undetermined = patterns.find(row => row.label === '미분류');
-      if (undetermined) {
-        const index = patterns.indexOf(undetermined);
-        patterns[index] = { ...undetermined, count: undetermined.count + suspicious - patternTotal };
-      } else patterns.push({ label: '미분류', count: suspicious - patternTotal });
-    }
-    if (patternTotal <= suspicious) for (const row of patterns) {
-      const pattern = flow.node(row.label, 3, row.count, flowColors.suspect,
-        { ratio: share(row.count, suspicious) });
-      flow.link(suspectNode, pattern, row.count, { weight: row.count * scale });
-    }
   }
   return { ...flow, scale, sample, hasData: total > 0 };
 }

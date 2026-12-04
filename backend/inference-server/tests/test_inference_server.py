@@ -112,13 +112,20 @@ class InferenceServerTests(unittest.TestCase):
         else:  # The next round of the same request, as the backend sends it after a resume.
             request = Request(7, kind, retry_of["request_id"], retry_of["execution_round"] + 1,
                               **versions, run_id=retry_of["run_id"])
-        tables = {"targets": build_targets([1, 99, 100]) if targets is None else targets}
+        if kind == "alert_type":
+            # Three Alerts and their core transactions, as the backend's Alert type input builder writes them.
+            tables = {"targets": pa.table({"alert_key": pa.array([1, 2, 3], pa.int64())}) if targets is None else targets,
+                      "alert_transactions": pa.table({"alert_key": pa.array([1, 2, 3, 3], pa.int64()),
+                                                      "tx_id": pa.array([1, 99, 99, 100], pa.int64())})}
+            listed = True  # input_urls names both files
+        else:
+            tables, listed = {"targets": build_targets([1, 99, 100]) if targets is None else targets}, materials
         if materials:
             # Same shape the backend sends with every model input (features/materials.py there).
             tables["transactions"] = pa.table({"tx_id": pa.array([1, 2, 99, 100], pa.int64())})
             tables["accounts"] = pa.table({"account_id": pa.array(["a", "b"]), "entity_type": pa.array(["Corporation", None])})
         if replica is not None:
-            replica, materials = dict(replica), True
+            replica, listed = dict(replica), True
             tables.update(replica.pop("tables"))
         entries, urls = [], {}
         for name, table in tables.items():
@@ -135,7 +142,7 @@ class InferenceServerTests(unittest.TestCase):
         return dict(request.identity(), **request.versions(),
                     manifest_sha256=hashlib.sha256(manifest).hexdigest(),
                     manifest_url=self.base + "dev/" + request.manifest,
-                    input_url=urls["targets"], **({"input_urls": urls} if materials else {}),
+                    input_url=urls["targets"], **({"input_urls": urls} if listed else {}),
                     **({"replica": replica} if replica is not None else {}),
                     result_urls={name: self.base + "dev/" + request.output + name
                                  for name in ("scores.parquet", "result.json")})
@@ -161,31 +168,36 @@ class InferenceServerTests(unittest.TestCase):
         return self.client.get(self.path(payload), headers=self.headers).json()
 
     def test_end_to_end_models_and_callback(self):
-        for kind in ("binary", "type"):
+        for kind in ("binary", "alert_type"):
             payload = self.payload(kind)
             self.assertEqual(self.client.put(self.path(payload), json=payload, headers=self.headers).status_code, 202)
             self.wait_for(lambda: self.state(payload)["status"] == "COMPLETED")
             self.wait_for(lambda: self.state(payload)["notification_delivered"])
             result = self.state(payload)["result"]
             scores = pq.read_table(io.BytesIO(self.objects["/" + result["files"][0]["key"]]))
-            self.assertEqual(scores.column("tx_id").to_pylist(), [1, 99, 100])
-            if kind == "binary":
+            if kind == "alert_type":
+                self.assertEqual(scores.column_names, ["alert_key", "FAN_OUT", "FAN_IN", "CYCLE",
+                                                       "SCATTER_GATHER", "GATHER_SCATTER", "RANDOM"])
+                self.assertEqual(scores.column("alert_key").to_pylist(), [1, 2, 3])
+            else:
+                self.assertEqual(scores.column("tx_id").to_pylist(), [1, 99, 100])
                 self.assertEqual(scores.column("p_laundering").to_pylist(), calculate(build_targets([1, 99, 100]), "binary", model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)["p_laundering"].to_pylist())
 
     def test_random_demo_models_use_same_http_file_callback_protocol(self):
         from tests.demo_inputs import build_targets
         from models.demo_random.spec import MODEL_VERSION, FEATURE_VERSION
         from models.demo_random.model import calculate
-        targets = build_targets([1, 99, 100])
-        for kind in ('binary', 'type'):
+        for kind in ('binary', 'alert_type'):
+            targets = build_targets([1, 99, 100]) if kind == 'binary' else pa.table({'alert_key': pa.array([1, 2, 3], pa.int64())})
             payload = self.payload(kind, targets, dict(model_version=MODEL_VERSION, feature_version=FEATURE_VERSION))
             self.assertEqual(self.client.put(self.path(payload), json=payload, headers=self.headers).status_code, 202)
             self.wait_for(lambda: self.state(payload)['status'] == 'COMPLETED')
             self.wait_for(lambda: self.state(payload)['notification_delivered'])
             result = self.state(payload)['result']
             scores = pq.read_table(io.BytesIO(self.objects['/' + result['files'][0]['key']]))
-            self.assertEqual(scores['p_laundering' if kind == 'binary' else 'p_3'].to_pylist(),
-                             calculate(targets, kind, model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)['p_laundering' if kind == 'binary' else 'p_3'].to_pylist())
+            column = 'p_laundering' if kind == 'binary' else 'CYCLE'
+            self.assertEqual(scores[column].to_pylist(),
+                             calculate(targets, kind, model_version=MODEL_VERSION, feature_version=FEATURE_VERSION)[column].to_pylist())
             self.assertNotIn("manifest_url", self.state(payload))
         self.assertEqual(len(self.events), 2)
 
@@ -405,7 +417,7 @@ class InferenceServerTests(unittest.TestCase):
         delta = dict(mode="delta", base_seq=5, seq=9, rows=3, tables=dict(
             transactions=transactions([(99, "a", "c", "30"), (100, "c", "b", "40")], "TARGET"),
             accounts=accounts([("c", None)]), removed=removed([2])))
-        binary, kind = self.payload(replica=delta), self.payload("type", replica=delta)
+        binary, kind = self.payload(replica=delta), self.payload("alert_type", replica=delta)
         for payload in (full, binary, kind):
             self.assertEqual(self.client.put(self.path(payload), json=payload, headers=self.headers).status_code, 202)
             self.wait_for(lambda: self.state(payload)["status"] == "COMPLETED")
@@ -422,6 +434,27 @@ class InferenceServerTests(unittest.TestCase):
         missing = self.payload(replica=delta)
         missing["input_urls"].pop("removed")
         self.assertEqual(self.client.put(self.path(missing), json=missing, headers=self.headers).status_code, 422)
+        # An Alert type request names its Alerts' core transactions with the copy's files.
+        alerts = self.payload("alert_type", replica=delta)
+        alerts["input_urls"].pop("alert_transactions")
+        self.assertEqual(self.client.put(self.path(alerts), json=alerts, headers=self.headers).status_code, 422)
+        # "current" carries no materials and uses the copy where it already is.
+        current = dict(mode="current", base_seq=9, seq=9, rows=3, tables={})
+        alerts = self.payload("alert_type", replica=current)
+        self.assertEqual(set(alerts["input_urls"]), {"targets", "alert_transactions"})
+        self.assertEqual(self.client.put(self.path(alerts), json=alerts, headers=self.headers).status_code, 202)
+        self.wait_for(lambda: self.state(alerts)["status"] == "COMPLETED")
+        moved = self.payload("alert_type", replica=dict(current, base_seq=12, seq=12))
+        self.client.put(self.path(moved), json=moved, headers=self.headers)
+        self.wait_for(lambda: self.state(moved)["status"] == "FAILED")
+        self.assertEqual(self.state(moved)["error_code"], "REPLICA_MISMATCH")
+        self.assertEqual(copy.current()["seq"], 9)
+        for broken in (dict(current, base_seq=8), dict(current, mode="delta")):
+            bad = self.payload("alert_type", replica=broken)
+            self.assertEqual(self.client.put(self.path(bad), json=bad, headers=self.headers).status_code, 422)
+        extra = self.payload(replica=delta)
+        extra["input_urls"]["alert_transactions"] = extra["input_urls"]["targets"].replace("targets", "alert_transactions")
+        self.assertEqual(self.client.put(self.path(extra), json=extra, headers=self.headers).status_code, 422)
 
     def test_tampered_manifest_fails_without_output_upload(self):
         payload = self.payload()
@@ -488,9 +521,9 @@ class InferenceServerTests(unittest.TestCase):
 
     def test_model_retry_keeps_other_model_result_and_only_final_event(self):
         failure = model_failure(ModelExecutionError("MODEL_TEMPORARILY_UNAVAILABLE", "INFERENCE"))
-        process_patch, calls = self.failing_processes("TYPE", failure, 2)
+        process_patch, calls = self.failing_processes("ALERT_TYPE", failure, 2)
         with process_patch:
-            binary, pattern = self.payload("binary"), self.payload("type")
+            binary, pattern = self.payload("binary"), self.payload("alert_type")
             self.client.put(self.path(binary), json=binary, headers=self.headers)
             self.wait_for(lambda: self.state(binary)["status"] == "COMPLETED")
             completed = self.state(binary)["result"]
@@ -505,15 +538,15 @@ class InferenceServerTests(unittest.TestCase):
                 self.retry_now(pattern)
             self.wait_for(lambda: self.state(pattern)["status"] == "COMPLETED")
             self.wait_for(lambda: self.state(pattern)["notification_delivered"])
-            self.assertEqual(calls.count("TYPE"), 3)
+            self.assertEqual(calls.count("ALERT_TYPE"), 3)
             self.assertEqual(calls.count("BINARY"), 1)
             self.assertEqual(self.state(binary)["result"], completed)
 
     def test_three_model_failures_stop_and_survive_restart(self):
         failure = model_failure(ModelExecutionError("MODEL_TEMPORARILY_UNAVAILABLE", "INFERENCE"))
-        process_patch, calls = self.failing_processes("TYPE", failure, 10)
+        process_patch, calls = self.failing_processes("ALERT_TYPE", failure, 10)
         with process_patch:
-            payload = self.payload("type")
+            payload = self.payload("alert_type")
             self.client.put(self.path(payload), json=payload, headers=self.headers)
             for count in (1, 2):
                 self.wait_for(lambda: self.state(payload)["status"] == "RETRY_WAIT"
@@ -532,7 +565,7 @@ class InferenceServerTests(unittest.TestCase):
             self.client.__enter__()
             self.client.put(self.path(payload), json=payload, headers=self.headers)
             self.assertEqual(self.state(payload)["status"], "FAILED")
-            self.assertEqual(calls.count("TYPE"), 3)
+            self.assertEqual(calls.count("ALERT_TYPE"), 3)
 
     def test_oom_is_environment_failure_not_input_resend(self):
         failure = model_failure(ModelExecutionError("GPU_OUT_OF_MEMORY", "INFERENCE"))

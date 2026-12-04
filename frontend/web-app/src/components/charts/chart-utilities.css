@@ -50,7 +50,6 @@
   touch-action: var(--chart-surface-touch-action, none);
 }
 
-.chart-surface[data-fixed-height] { height: var(--chart-surface-height) }
 
 .chart-parent-size {
   position: relative;

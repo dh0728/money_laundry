@@ -32,7 +32,7 @@ export function readGraphFlowMarkers() {
 }
 
 export function GraphTransferParticle({ path, radius, duration }) {
-  return <circle r={radius} fill="var(--foreground)" className="timeline-edge-particle" aria-hidden="true">
+  return <circle r={radius} fill="var(--text)" className="timeline-edge-particle" aria-hidden="true">
     <animateMotion dur={`${duration}ms`} repeatCount="indefinite" path={path} />
   </circle>;
 }

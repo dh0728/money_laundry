@@ -83,11 +83,10 @@ class DashboardRiskTests {
 
   void model(String day, boolean suspicious, long n) {
     jdbc.update(
-        "insert into ops.dashboard_model_counts(business_date,detected_day,suspicious,type_class,n) values(?::date,?::date,?,?,?)",
+        "insert into ops.dashboard_model_counts(business_date,detected_day,suspicious,n) values(?::date,?::date,?,?)",
         day,
         day,
         suspicious,
-        suspicious ? 2 : 0,
         n);
   }
 
@@ -101,7 +100,7 @@ class DashboardRiskTests {
 
   void alerts(String createdAt, long n) {
     jdbc.update(
-        "insert into ops.dashboard_case_counts(group_key,kind,assignee_id,status,created_at,assigned_at,linked,n) values(?::jsonb,'ALERT',?,'OPEN',?::timestamptz,?::timestamptz,false,?)",
+        "insert into ops.dashboard_case_counts(group_key,kind,assignee_id,status,created_at,assigned_at,linked,type_code,n) values(?::jsonb,'ALERT',?,'OPEN',?::timestamptz,?::timestamptz,false,'FAN_IN',?)",
         "{\"k\":" + (key++) + "}",
         l1,
         createdAt,
@@ -172,7 +171,7 @@ class DashboardRiskTests {
     assertThat(body.get("headline")).isEqualTo("종합 위험지수 58점으로 경계 단계임");
     var facts = rows(body.get("facts")).stream().map(f -> f.get("text").toString()).toList();
     assertThat(facts.getFirst()).isEqualTo("종합 위험지수 58점, 단계 경계");
-    assertThat(facts).anyMatch(f -> f.startsWith("최근 거래일 2023-09-10 의심 거래 유형별 건수: Fan-in 40건"));
+    assertThat(facts).anyMatch(f -> f.equals("최근 거래일 2023-09-10 에 만들어진 Alert 의 유형별 수: 집중 수취 2건"));
     // 같은 집계면 다시 부르지 않는다
     dashboard();
     verify(writer, times(1)).write(any());

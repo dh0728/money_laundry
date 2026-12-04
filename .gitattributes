@@ -20,6 +20,12 @@ gradlew text eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# 팀원 모델 전달본: 추론 서버가 SHA-256으로 원본과 같은지 확인하므로 줄바꿈을 바꾸지 않는다
+backend/inference-server/models/s14_alert_type/baseline326/** -text
+
+# 생성 스크립트(sync-semantic-tokens)가 LF로 만들고 테스트가 그대로 비교한다
+frontend/web-app/src/styles/semantic-tokens.css text eol=lf
+
 # 바이너리 파일
 *.png binary
 *.jpg binary

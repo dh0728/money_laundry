@@ -181,7 +181,7 @@ const volumeDetail = [
   { label: '세탁 라벨 거래', color: 'var(--chart-suspect)', value: row => count(row.labeled) },
   { label: '세탁 라벨 비율', color: 'var(--chart-suspect)', value: row => share(row.labeled, row.total) },
 ];
-const transactionStages = ['수신처', '전체 거래', '이진 분류', '패턴 분류'];
+const transactionStages = ['수신처', '전체 거래', '이진 분류'];
 const investigationStages = ['의심 거래', 'Alert 생성', '조사 단위', '착수', '판정'];
 const riskScoreColors = {
   high: 'var(--chart-suspect)',
@@ -387,7 +387,8 @@ function TransactionDetails({ data, flow, reduced, scope }) {
   return <DashboardTransactionGrid>
     {scope && <Text className="dashboard-note dashboard-transaction-scope">거래 집계 범위 · {scope}</Text>}
     <ChartPanel title="거래 분류" note={note} className="dashboard-transaction-flow" hasChart={flow.hasData}>
-      {flow.hasData ? <StagedSankey data={flow} stages={transactionStages} label="거래 분류 흐름" reduced={reduced} />
+      {flow.hasData ? <StagedSankey data={flow} label="거래 분류 흐름" reduced={reduced}
+        stages={transactionStages} />
         : <Text className="dashboard-note">조회 기간에 거래가 없습니다.</Text>}
     </ChartPanel>
     <TransactionTrend data={data} flow={flow} reduced={reduced} />

@@ -4,20 +4,23 @@ const board = {
   businessAt: '2023-09-08T09:00:00Z', nextEpisodeId: 21,
   cases: [
     { caseId: 13, kind: 'EPISODE', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-08T09:00:00Z', closedAt: null, ageDays: 0,
-      summary: { riskScore: 0.73, primaryType: 'Fan-out', typeShare: 0.6, amountsByCurrency: { USD: 100 } },
+      summary: { riskScore: 0.73, amountsByCurrency: { USD: 100 } },
+      alertTypes: [{ alertId: 8, type: { code: 'FAN_OUT', probability: 0.6, status: 'JUDGED' } }, { alertId: 9, type: { code: 'FAN_IN', probability: 0.7, status: 'JUDGED' } }],
       linkedAlertIds: [8, 9], members: [{ txId: 7, reviewRole: 'SUBJECT', state: 'PENDING', decision: null }],
       links: [{ action: 'TRANSFER', alertIds: [8, 9], reason: '같은 자금 흐름', actor: '직원', at: '2023-09-08T09:00:00Z' },
         { action: 'UNLINK', alertIds: [99], reason: '무관', actor: '직원', at: '2023-09-08T10:00:00Z' }] },
     { caseId: 8, kind: 'ALERT', status: 'CLOSED', outcome: 'TRANSFERRED', assigneeId: 1, createdAt: '2023-09-07T01:00:00Z', closedAt: '2023-09-08T09:00:00Z', ageDays: 1,
-      reviewStartedAt: null, readAt: null, episodeId: 13, summary: { riskScore: 0.5, primaryType: 'Fan-out', typeShare: 1, amountsByCurrency: {} }, members: [],
+      reviewStartedAt: null, readAt: null, episodeId: 13, summary: { riskScore: 0.5, amountsByCurrency: {} }, members: [],
+      alertType: { code: 'FAN_OUT', probability: 0.6, probabilities: { FAN_OUT: 0.6, FAN_IN: 0.4, CYCLE: 0, SCATTER_GATHER: 0, GATHER_SCATTER: 0, RANDOM: 0 }, status: 'JUDGED' },
       edits: [{ action: 'MOVE', sourceAlertId: 8, targetAlertId: 6, txIds: [7], reason: '같은 흐름', editor: '직원', at: '2023-09-07T02:00:00Z' }] },
     { caseId: 5, kind: 'ALERT', status: 'CLOSED', outcome: 'SUSPICIOUS', assigneeId: 2, createdAt: '2023-09-05T16:30:00Z', closedAt: '2023-09-08T09:00:00Z', ageDays: 2,
-      reviewStartedAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.9, primaryType: 'Cycle', typeShare: null, amountsByCurrency: { USD: '100.00' }, seedSources: { both: 1, model: 2, rule: 0 } },
+      reviewStartedAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.9, amountsByCurrency: { USD: '100.00' }, seedSources: { both: 1, model: 2, rule: 0 } },
+      alertType: { code: 'CYCLE', probability: 0.624, probabilities: { FAN_OUT: 0.2, FAN_IN: 0.176, CYCLE: 0.624, SCATTER_GATHER: 0, GATHER_SCATTER: 0, RANDOM: 0 }, status: 'RUNNING' },
       members: [{ txId: 7, reviewRole: 'SUBJECT', state: 'DECIDED', decision: 'SUSPICIOUS' }] },
     { caseId: 6, kind: 'ALERT', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-05T01:00:00Z', closedAt: null, ageDays: 3,
-      reviewStartedAt: null, readAt: null, summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {}, seedSources: { both: 0, model: 0, rule: 2 } }, members: [] },
+      reviewStartedAt: null, readAt: null, summary: { riskScore: 0.4, amountsByCurrency: {}, seedSources: { both: 0, model: 0, rule: 2 } }, members: [] },
     { caseId: 9, kind: 'ALERT', status: 'OPEN', outcome: null, assigneeId: 1, createdAt: '2023-09-05T02:00:00Z', closedAt: null, ageDays: 3,
-      reviewStartedAt: null, readAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.4, primaryType: 'Fan-in', typeShare: 1, amountsByCurrency: {} }, members: [] },
+      reviewStartedAt: null, readAt: '2023-09-06T00:00:00Z', summary: { riskScore: 0.4, amountsByCurrency: {} }, members: [] },
   ],
   transactions: [{ txId: 7, occurredAt: '2023-09-04T15:20:00Z', fromAccountId: 'a', toAccountId: 'b', fromOwnerName: '가', toOwnerName: '나',
     fromOwnerType: 'Corporation', toOwnerType: null, amountPaid: 100, paymentCurrency: 'USD', paymentFormat: 'ACH', launderingScore: 0.91 }],
@@ -38,9 +41,12 @@ test('server cases become screen rows with KST display codes and three-step stat
   const { cases, mine, transactions } = await loadLiveSource();
   const [episode, transferred, closed, open, read] = cases;
 
-  expect(episode).toMatchObject({ code: 'E-230908-000013', kind: 'Episode', status: '처리 중', assigned: true, pattern: 'Fan-out 60%', score: 73, linkedAlerts: 1 });
+  expect(episode).toMatchObject({ code: 'E-230908-000013', kind: 'Episode', status: '처리 중', assigned: true, pattern: 'Fan-out · Fan-in', patterns: ['Fan-out', 'Fan-in'], score: 73, linkedAlerts: 1 });
   // 16:30Z is the next day in KST.
-  expect(closed).toMatchObject({ code: 'A-230906-000005', status: '처리 완료', verdict: 'abnormal', open: false, pattern: 'Cycle', amountByCurrency: { USD: 100 } });
+  expect(closed).toMatchObject({ code: 'A-230906-000005', status: '처리 완료', verdict: 'abnormal', open: false, pattern: 'Cycle 62%', amountByCurrency: { USD: 100 } });
+  // Alert 유형은 가장 높은 유형과 그 확률이다. 재판정 중이면 그 상태를 함께 넘긴다. 판정 결과가 없는 Alert는 유형이 없다.
+  expect(closed.alertType).toMatchObject({ code: 'CYCLE', status: 'RUNNING' });
+  expect(open.pattern).toBeUndefined();
   expect(open).toMatchObject({ code: 'A-230905-000006', status: '처리 전', verdict: 'unjudged', unread: true, elapsed: 3 });
   expect(closed.related[0]).toMatchObject({ code: 'T-230905-00000007', timestamp: '2023-09-05 00:20', verdict: 'abnormal', score: 91,
     from: { owner: '가', code: 'a', ownerType: 'Corporation' }, to: { owner: '나', code: 'b', ownerType: null } });
