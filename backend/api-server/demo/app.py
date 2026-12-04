@@ -81,11 +81,7 @@ def main():
         configured_base = os.getenv('AML_DEMO_API_URL', 'http://127.0.0.1:8080')
         if headers and base.rstrip('/') != configured_base.rstrip('/'):
             raise ApiError('접근 인증이 설정되어 있습니다. AML_DEMO_API_URL로 지정한 주소만 조회할 수 있습니다.')
-        from api_client import login_panel
-        authenticated = login_panel(base, headers=headers)
-        if authenticated is None:
-            return
-        client = authenticated[0]
+        client = ApiClient(base, headers)
         st.subheader('1. 분석 작업')
         jobs = page_view(client, 'batch-jobs', {'type': 'ANALYSIS'}, 'jobs_' + base,
                          ['jobId', 'analysisDate', 'status', 'currentStage', 'rowCount', 'errorCode'])

@@ -162,7 +162,7 @@ def model_label(job):
     return '모델 출처 확인 필요 — 버전 이름만으로 실제 모델 검증 여부를 보장하지 않습니다.'
 
 
-def login_panel(base, key='staff_client', headers=None):
+def login_panel(base, key='staff_client'):
     """Keep only the session cookie in this browser session, never the password."""
     import streamlit as st
     client = st.session_state.get(key)
@@ -181,7 +181,7 @@ def login_panel(base, key='staff_client', headers=None):
         submit = st.form_submit_button('로그인')
     if submit:
         try:
-            client = ApiClient(base, headers)
+            client = ApiClient(base)
             client.login(username, password)
             st.session_state[key] = client
             st.rerun()
