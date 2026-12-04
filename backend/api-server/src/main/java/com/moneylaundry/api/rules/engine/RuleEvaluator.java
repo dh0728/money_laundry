@@ -177,28 +177,39 @@ public class RuleEvaluator {
    */
   public void filtered(Map<String, Object> definition, String from, String to) {
     var filter = RuleCompiler.filter(definition);
-    var args = new ArrayList<Object>(List.of(windowMinutes(definition), from, to));
+    // 검사 날짜의 첫 · 마지막 거래 시각을 먼저 구해 값으로 넘긴다. 날짜는 거래 기준일 대신 거래 시각으로 건다(바쁜 계좌와 같은 까닭: 적재가 둘이 다른 줄을
+    // 거절하고, 거래 시각은 인덱스에 있다). 거래 기준일로 찾으면 시각순 인덱스를 앞에서부터 훑으며 줄마다 표를 연다.
+    var bounds =
+        jdbc.queryForMap(
+            """
+            select min(occurred_at)::text as lo, max(occurred_at)::text as hi
+            from ledger.transactions
+            where occurred_at >= ?::date::timestamp at time zone 'Asia/Seoul'
+              and occurred_at < (?::date + 1)::timestamp at time zone 'Asia/Seoul'
+            """,
+            from,
+            to);
+    var args = new ArrayList<Object>();
+    args.add(bounds.get("lo"));
+    args.add(windowMinutes(definition));
+    args.add(bounds.get("hi"));
     args.addAll(filter.args());
     jdbc.execute("drop table if exists rule_ftx");
     jdbc.update(
         """
         create temp table rule_ftx on commit drop as
-        with bounds as (
-          select min(occurred_at) - make_interval(mins => ?) - interval '1 minute' as lo,
-                 max(occurred_at) + interval '1 minute' as hi
-          from ledger.transactions
-          where business_date between ?::date and ?::date
-        )
         select t.tx_id, date_trunc('minute', t.occurred_at) as at, t.business_date,
                t.from_account_id, t.to_account_id, t.amount_usd,
                not exists (select 1 from rule_busy x
                            where x.account_id in (t.from_account_id, t.to_account_id)) as clean
-        from ledger.transactions t, bounds b
+        from ledger.transactions t%s
         where t.from_account_id <> t.to_account_id
-          and t.occurred_at >= b.lo and t.occurred_at < b.hi
+          and t.occurred_at >= ?::timestamptz - make_interval(mins => ?) - interval '1 minute'
+          and t.occurred_at < ?::timestamptz + interval '1 minute'
           and %s
         """
-            .formatted(filter.text()),
+            .formatted(
+                RuleCompiler.usesPairFirst(filter) ? RuleCompiler.PAIR_FIRST : "", filter.text()),
         args.toArray());
     jdbc.execute("create index on rule_ftx(from_account_id, at)");
     jdbc.execute("create index on rule_ftx(to_account_id, at)");
