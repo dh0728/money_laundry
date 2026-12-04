@@ -754,7 +754,8 @@ function CaseGraph({ active, candidates, members = [], lens, related, evidenceHo
                 selection={selectedIds} onNodeSelect={activateNode} onSelect={select} controlsHost={controlsHost} groups={shownGroups}
                 showDetails={showDetails} highlightedCase={shownHighlight} flowPulse={scopedFlowPulse} playing={playing} />}
             {network.nodes.length > 0 && <Box className="preview-graph-actions">
-              {groups.length > 1 && <Box as="ul" className="preview-graph-case-chips" aria-label="그래프의 Alert 구분">
+              {/* Episode 분석 탭은 재생 막대 아래(표 위) 칩 한 줄로 그래프와 표를 함께 고른다. */}
+              {related && groups.length > 1 && <Box as="ul" className="preview-graph-case-chips" aria-label="그래프의 Alert 구분">
                 {groups.map(group => {
                   const isBase = group.id === baseId;
                   const hidden = !isBase && hiddenCases.has(group.id);
