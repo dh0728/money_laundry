@@ -216,6 +216,8 @@ public class RuleRunStep {
     String to = days.getLast();
     // 적중의 대상이 계좌인가 거래인가(LARGE_TX)
     String subjectType = RuleCompiler.subjectType(definition.get("template"));
+    // 바쁜 계좌 후보를 먼저 맞춰 두고 따로 커밋한다. 아래 계산이 실패해도 다음 버전 · 다음 실행이 다시 세지 않는다.
+    tx.executeWithoutResult(s -> evaluator.candidates());
     tx.executeWithoutResult(
         s -> {
           evaluator.begin();

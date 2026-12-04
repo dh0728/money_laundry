@@ -75,6 +75,7 @@ erDiagram
 | rules | rules, rule_versions | 룰 이름표와 조건을 가진 버전(정의 JSONB·지문·한 줄 요약·상태·revision). 룰마다 운영 버전 1개와 작업 중 버전 1개까지 |
 | rules | events, event_recipients | 룰 변경 기록(만들기·저장·초안 삭제·상태 명령)과 그 일을 알림으로 받는 사람(상태 명령 때 그때의 관리자·담당자·작성자로 적는다) |
 | rules | backtests, backtest_subjects | 백테스트 1회와 대상별 결과. 시연 초기화 때 비운다 |
+| rules | busy_candidates, busy_candidate_state | 바쁜 계좌 후보(방향별 전체 거래 건수가 기준을 넘는 계좌)와, 그것을 어느 원장 · 어느 기준으로 셌는지 적은 한 줄(마지막 `tx_id`, 끝난 업로드 수 · 마지막 번호, 기준 건수). 룰 엔진이 원장이나 기준이 바뀌었을 때만 다시 센다. 바쁜 계좌 자체는 저장하지 않는다 |
 | rules | executions, execution_recipients, hits, hit_transactions | 일일 실행(분석 run × 룰 버전), 실패한 실행을 알림으로 받는 사람, 적중(버전 × 대상 × 날짜)과 근거 거래. 시연 초기화 때 비운다 |
 | rules | alert_seeds (뷰) | Alert 생성 룰의 운영 적중의 근거 거래(`run_id`·`tx_id`·`version_id`·적중의 거래 기준일 `hit_date`·적중을 만든 분석의 `input_seq`). Alert 생성이 룰 적중을 읽는 유일한 창구이고, Spring 이 여기서 읽어 분석 run 에 고정한다 |
 | rules | alert_settings | Alert 생성 설정. 씨앗을 Alert 로 묶는 방식(`method`)과 값(`params`), 그 설정으로 만든 Alert 의 근거에 남는 정책 이름(`policy_version`). 초안(`DRAFT`)으로 저장하고 적용하면 `ACTIVE`, 다음 설정이 적용되면 `RETIRED`. `ACTIVE` 는 늘 한 줄, `DRAFT` 는 한 줄까지다. 처음부터 기본값(`block-pin-3`) 줄이 있다. 워커는 이 표를 직접 읽지 않고 분석 run 에 고정된 사본을 읽는다 |
