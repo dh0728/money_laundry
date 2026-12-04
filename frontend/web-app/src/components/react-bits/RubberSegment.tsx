@@ -21,6 +21,11 @@ export interface RubberSegmentProps {
   value?: string;
   defaultValue?: string;
   onChange?: (value: string, index: number) => void;
+  /**
+   * 이미 고른 항목을 다시 눌렀을 때(라디오 꼴일 때만). 고르는 동작은 일어나지 않는다.
+   * 고른 항목이 지금 화면이 아닌 곳을 가리킬 때(메뉴에 없는 하위 화면에서 그 메뉴로 돌아가기) 쓴다.
+   */
+  onReselect?: (value: string, index: number) => void;
   linkTo?: (value: string) => string;
   trackColor?: string;
   thumbColor?: string;
@@ -93,6 +98,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   value,
   defaultValue,
   onChange,
+  onReselect,
   linkTo,
   trackColor,
   thumbColor,
@@ -270,12 +276,17 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
 
   const localX = (e: { clientX: number }) => e.clientX - (box.current ? box.current.left : 0) - inset;
 
+  // 이미 고른 항목에서 시작한 포인터 누름. 뒤따르는 click 에서 onReselect 로 알린다.
+  const reselect = useRef(-1);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, i: number) => {
     if (disabled || drag.current || e.button !== 0) return;
     if (tabThroughInactiveItems && !draggable && i === index) {
       e.preventDefault();
+      reselect.current = i;
       return;
     }
+    reselect.current = -1;
     box.current = trackRef.current?.getBoundingClientRect() ?? null;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -446,9 +457,18 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
           onPointerDown={e => handlePointerDown(e, i)}
           onKeyDown={e => handleKeyDown(e, i)}
           onClick={e => {
+            if (disabled) return;
+            // 이미 고른 항목을 다시 누름: 포인터는 handlePointerDown 이 표시해 두었고, 키보드는 detail 이 0 이다.
+            // 방금 포인터로 고른 항목의 click(이미 handlePointerUp 이 반영함)은 여기에 들지 않는다.
+            const again = i === committed.current && (reselect.current === i || e.detail === 0);
+            reselect.current = -1;
+            if (again) {
+              onReselect?.(list[i].value, i);
+              return;
+            }
             // Native keyboard and AT activation has no preceding pointer sequence.
             // A pointer gesture already commits in handlePointerUp.
-            if (disabled || e.detail !== 0 || i === committed.current) return;
+            if (e.detail !== 0 || i === committed.current) return;
             activate(i);
           }}
         >

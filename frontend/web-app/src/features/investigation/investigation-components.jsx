@@ -6,9 +6,10 @@ import { TableBody, TableCell, TableColumns, TableHead, TableHeader, TableRow, T
 import { DataTableSkeletonRows } from '@/components/data-table/data-table-skeleton';
 import { CardHeader } from '../../components/card-header';
 import { RecordCard, recordCardSurface } from '../../components/record-card';
-import { CountTag, LinkTag, ModelScoreTag, PatternTag, ReviewStatusTag, StatusTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
+import { CountTag, LinkTag, ModelScoreTag, OwnerTypeTag, PatternTag, ReviewStatusTag, StatusTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
 import { currentPreviewUser, subscribePreviewUser } from '../auth/preview-session-user.js';
 import { createSampleLedgerSource, createServerLedgerSource, useDebouncedValue, useLedgerList } from './ledger-source';
+import { ALL_OWNER_TYPES, matchesOwnerType, ownerTypeCondition, ownerTypeLabel, ownerTypeOptions } from './owner-type';
 import { CaseProgressBoard, PreviewCaseCard } from './preview-case-card';
 import { dashboardFixtures } from '../../mocks/dashboard-fixtures';
 import { ActionButton, WorkTabAddButton } from '../../components/primary-button';
@@ -158,6 +159,7 @@ function TransactionParty({ party, label, direction, verdict }) {
     <Text as="span" className="screen-title-accessible">{label} · {verdictLabels[verdict]}</Text>
     <Text as="span">{party.owner}</Text>
     <Text as="code">{party.code}</Text>
+    <OwnerTypeTag type={party.ownerType} />
   </Box>;
 }
 
@@ -239,22 +241,42 @@ const ledgerColumns = [
   ['owner', '소유주', 11], ['account', '계좌', 12], ['거래 ID', '거래 ID', 19], ['시각', '시각', 14], ['방향', '방향', 7],
   ['상대 계좌', '상대 계좌', 11], ['금액', '금액', 10], ['결제 수단', '결제 수단', 9], ['판정', '판정', 7],
 ];
+// 소유주 유형을 싣는 원장(서버)에서는 상대 계좌 옆에 상대 소유주의 유형 열을 둔다.
+const typedLedgerColumns = [
+  ['owner', '소유주', 10], ['account', '계좌', 12], ['거래 ID', '거래 ID', 15], ['시각', '시각', 13], ['방향', '방향', 7],
+  ['상대 계좌', '상대 계좌', 10], ['상대 유형', '상대 유형', 8], ['금액', '금액', 9], ['결제 수단', '결제 수단', 9], ['판정', '판정', 7],
+];
 const linkedCaseColumns = [
   ['ID', '업무 ID'], ['kind', '구분'], ['pattern', '패턴'], ['score', '모델 점수'],
   ['status', '업무 상태'], ['verdict', '판정'], ['거래 건수', '근거 거래'],
 ];
 const transactionDirection = record => record.incoming ? '수취' : '송금';
-const counterpartyCode = record => (record.incoming ? record.from : record.to).code;
+const counterparty = record => (record.incoming ? record.from : record.to);
+const counterpartyCode = record => counterparty(record).code;
 
-const ownerDownload = owners => csvDownloadEntry('불러온 소유주', 'ledger-owners', ['소유주 ID', '소유주'],
-  owners.map(row => [row.id, row.name]));
-const accountDownload = accounts => csvDownloadEntry('불러온 계좌', 'ledger-accounts', ['계좌 ID', '표시 계좌', '소유주', '은행 코드'],
-  accounts.map(row => [row.id, row.label, row.ownerName, row.bankId]));
-const transactionDownload = (records, account) => csvDownloadEntry(
-  account ? '선택 계좌 거래(불러온 목록)' : '불러온 거래', account ? 'account-transactions' : 'ledger-transactions',
-  ['거래 ID', '시각 (KST)', '송금 계좌', '송금 소유주', '수취 계좌', '수취 소유주', '금액', '통화', '결제 수단', '판정'],
-  records.map(row => [row.code, row.timestamp, row.from.id ?? row.from.code, row.from.owner,
-    row.to.id ?? row.to.code, row.to.owner, row.amount, row.currency, row.method, verdictLabels[row.verdict]]));
+// 유형 열은 유형을 싣는 원장(서버)에서 받은 줄이 있을 때만 내려받기에 넣는다.
+const typeColumn = (typed, value) => (typed ? [value] : []);
+const ownerDownload = owners => {
+  const typed = owners.some(row => row.entityType !== undefined);
+  return csvDownloadEntry('불러온 소유주', 'ledger-owners', ['소유주 ID', '소유주', ...typeColumn(typed, '소유주 유형')],
+    owners.map(row => [row.id, row.name, ...typeColumn(typed, ownerTypeLabel(row.entityType))]));
+};
+const accountDownload = accounts => {
+  const typed = accounts.some(row => row.ownerEntityType !== undefined);
+  return csvDownloadEntry('불러온 계좌', 'ledger-accounts',
+    ['계좌 ID', '표시 계좌', '소유주', ...typeColumn(typed, '소유주 유형'), '은행 코드'],
+    accounts.map(row => [row.id, row.label, row.ownerName, ...typeColumn(typed, ownerTypeLabel(row.ownerEntityType)), row.bankId]));
+};
+const transactionDownload = (records, account) => {
+  const typed = records.some(row => row.from.ownerType !== undefined || row.to.ownerType !== undefined);
+  return csvDownloadEntry(
+    account ? '선택 계좌 거래(불러온 목록)' : '불러온 거래', account ? 'account-transactions' : 'ledger-transactions',
+    ['거래 ID', '시각 (KST)', '송금 계좌', '송금 소유주', ...typeColumn(typed, '송금 소유주 유형'),
+      '수취 계좌', '수취 소유주', ...typeColumn(typed, '수취 소유주 유형'), '금액', '통화', '결제 수단', '판정'],
+    records.map(row => [row.code, row.timestamp, row.from.id ?? row.from.code, row.from.owner,
+      ...typeColumn(typed, ownerTypeLabel(row.from.ownerType)), row.to.id ?? row.to.code, row.to.owner,
+      ...typeColumn(typed, ownerTypeLabel(row.to.ownerType)), row.amount, row.currency, row.method, verdictLabels[row.verdict]]));
+};
 
 function linkedCaseRecords(transaction, caseRows) {
   if (!transaction) return [];
@@ -288,13 +310,16 @@ const ledgerSearchOptions = [
   { value: 'transaction', label: '거래' },
 ];
 
-function LedgerSearch({ target, query, onChange }) {
+/** ownerType: 소유주 유형을 싣는 원장에서만 준다. 소유주 목록과, 소유주를 고르지 않은 계좌 목록을 거른다. */
+function LedgerSearch({ target, query, onChange, ownerType }) {
   const label = `${target.label} 검색`;
-  return <Box className="ledger-search-bar" role="group" aria-label="원장 목록 검색">
+  return <Box className="ledger-search-bar" data-owner-type={ownerType ? '' : undefined} role="group" aria-label="원장 목록 검색">
     <GlideSelect ariaLabel="원장 검색 대상" options={ledgerSearchOptions} value={target.value}
       onChange={value => onChange({ target: value, query: '' })} />
     <SearchField variant="compact" label={label} placeholder={label} value={query}
       onChange={event => onChange({ target: target.value, query: event.target.value })} />
+    {ownerType && <GlideSelect ariaLabel="소유주 유형" options={ownerTypeOptions} value={ownerType.value}
+      disabled={ownerType.disabled} onChange={value => ownerType.onChange(value)} />}
   </Box>;
 }
 
@@ -327,14 +352,15 @@ function LedgerPager({ label, list }) {
     total={list.total} onPageChange={list.showPage} />;
 }
 
-function LedgerMoreRow({ label, list, level }) {
+function LedgerMoreRow({ label, list, level, span }) {
   if (!list.hasMore && list.status !== 'error') return null;
   return <TableRow level={level}>
-    <TableCell colSpan={ledgerColumns.length}><LedgerMore label={label} list={list} /></TableCell>
+    <TableCell colSpan={span}><LedgerMore label={label} list={list} /></TableCell>
   </TableRow>;
 }
 
-function LedgerHierarchy({ owners, accounts, transactions, selection, select, search, searchTarget, filtering }) {
+function LedgerHierarchy({ owners, accounts, transactions, selection, select, search, searchTarget, filtering, typed = false }) {
+  const columns = typed ? typedLedgerColumns : ledgerColumns;
   const scroll = useRef(null);
   const selectedRow = useRef(null);
   const { owner, account, transaction } = selection;
@@ -360,10 +386,10 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
   ].filter(entry => entry && !entry.disabled);
 
   const emptyRow = (list, label) => list.status === 'success' && list.items.length === 0 && <TableRow>
-    <TableCell colSpan={ledgerColumns.length}>조건과 일치하는 {label} 검색 결과가 없습니다.</TableCell>
+    <TableCell colSpan={columns.length}>조건과 일치하는 {label} 검색 결과가 없습니다.</TableCell>
   </TableRow>;
   const loadingRows = (list, level) => list.status === 'loading'
-    && <DataTableSkeletonRows columnCount={ledgerColumns.length} rowCount={3} level={level} />;
+    && <DataTableSkeletonRows columnCount={columns.length} rowCount={3} level={level} />;
 
   // top: 통합 테이블의 맨 위 단계면 끝에 '더 보기' 줄 대신 아래 페이지 넘김을 쓴다.
   function transactionRows(ownerName, accountLabel, top = false) {
@@ -371,14 +397,19 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       {records.map(record => {
         const active = transaction?.id === record.id;
         const subject = record.incoming ? record.to : record.from;
+        // 소유주 줄 아래가 아니면(거래를 바로 찾았을 때) 이 줄의 소유주 이름 아래에 유형을 함께 적는다.
+        const subjectType = !ownerName && subject.ownerType !== undefined;
         return <TableRow key={record.id} level={3} ref={active ? selectedRow : undefined} data-selected={active || undefined}>
-          <TableCell>{!ownerName && subject.owner}</TableCell>
+          <TableCell stacked={subjectType || undefined}>{subjectType
+            ? <><Text as="span">{subject.owner}</Text><OwnerTypeTag type={subject.ownerType} /></>
+            : !ownerName && subject.owner}</TableCell>
           <TableCell>{!accountLabel && <Text as="code">{subject.code}</Text>}</TableCell>
           <LedgerRecordId code={record.code} addable={record.openable} aria-pressed={active}
             aria-description={`${ownerName || subject.owner} · ${accountLabel || subject.code}`} onClick={() => select.transaction(record)} />
           <TableCell><Text as="time" dateTime={`${record.timestamp.replace(' ', 'T')}+09:00`}>{record.timestamp}</Text></TableCell>
           <TableCell>{transactionDirection(record)}</TableCell>
           <TableCell><Text as="code">{counterpartyCode(record)}</Text></TableCell>
+          {typed && <TableCell><OwnerTypeTag type={counterparty(record).ownerType} /></TableCell>}
           <TableCell numeric>{amountFormat.format(record.amount)} {record.currency}</TableCell>
           <TableCell>{record.method}</TableCell>
           <TableCell><VerdictTag verdict={record.verdict} /></TableCell>
@@ -386,7 +417,7 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
       })}
       {loadingRows(transactions, 3)}
       {emptyRow(transactions, '거래')}
-      {!top && <LedgerMoreRow label={accountLabel ? `${accountLabel} 거래` : '거래'} list={transactions} level={3} />}
+      {!top && <LedgerMoreRow label={accountLabel ? `${accountLabel} 거래` : '거래'} list={transactions} level={3} span={columns.length} />}
     </>;
   }
 
@@ -399,14 +430,14 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
             <TableCell>{!ownerName && item.ownerName}</TableCell>
             <TableRowHead><TableBranchToggle label={`${item.label}의 거래`} expanded={open}
               onClick={() => select.account(open ? null : item)}><Text as="code" title={item.id}>{item.label}</Text></TableBranchToggle></TableRowHead>
-            <TableCell colSpan={ledgerColumns.length - 2} />
+            <TableCell colSpan={columns.length - 2}>{!ownerName && <OwnerTypeTag type={item.ownerEntityType} />}</TableCell>
           </TableRow>
           {open && transactionRows(ownerName || item.ownerName, item.label)}
         </React.Fragment>;
       })}
       {loadingRows(accounts, 2)}
       {emptyRow(accounts, '계좌')}
-      {!top && <LedgerMoreRow label={ownerName ? `${ownerName} 계좌` : '계좌'} list={accounts} level={2} />}
+      {!top && <LedgerMoreRow label={ownerName ? `${ownerName} 계좌` : '계좌'} list={accounts} level={2} span={columns.length} />}
     </>;
   }
 
@@ -429,8 +460,8 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
     {search}
     <WorkflowTable hierarchy scrollRef={scroll} label="통합 테이블" summary={summary}
       tools={entries.length > 0 && <TableQueryTools actions={{ entries, panelDownload: Boolean(transaction) }} />}>
-      <TableColumns widths={ledgerColumns.map(([key, , width]) => ({ key, width: `${width}%` }))} />
-      <LedgerColumns columns={ledgerColumns} />
+      <TableColumns widths={columns.map(([key, , width]) => ({ key, width: `${width}%` }))} />
+      <LedgerColumns columns={columns} />
       <TableBody aria-busy={loadingBranch || undefined}>
       {transactionResults && transactionRows(undefined, undefined, true)}
       {accountResults && accountRows(undefined, true)}
@@ -438,7 +469,7 @@ function LedgerHierarchy({ owners, accounts, transactions, selection, select, se
         <TableRow level={1}>
           <TableRowHead scope="rowgroup"><TableBranchToggle label={`${row.name}의 계좌`} expanded={ownerOpen(row)}
             onClick={() => select.owner(ownerOpen(row) ? null : row)}>{row.name}</TableBranchToggle></TableRowHead>
-          <TableCell colSpan={ledgerColumns.length - 1} />
+          <TableCell colSpan={columns.length - 1}><OwnerTypeTag type={row.entityType} /></TableCell>
         </TableRow>
         {ownerOpen(row) && accountRows(row.name)}
       </React.Fragment>)}
@@ -511,14 +542,24 @@ export function LedgerWorkspace({ source, code, caseRows, tableView = false, tar
   const ownerSearch = searchQuery('owner');
   const accountSearch = searchQuery('account');
   const transactionSearch = searchQuery('transaction');
-  const ownerKey = JSON.stringify([ownerSearch]);
-  const accountKey = JSON.stringify([owner?.id ?? null, accountSearch]);
+  // 소유주 유형: 유형을 싣는 원장(서버)에서만 고른다. 소유주 목록과, 소유주를 고르지 않은 계좌 목록을 거른다.
+  // 거래 목록은 거르지 않고 고른 소유주·계좌를 따라간다.
+  const typed = source.kind === 'server';
+  const [ownerType, setOwnerType] = useState(ALL_OWNER_TYPES);
+  const ownerTypes = typed ? ownerTypeCondition(ownerType) : undefined;
+  const accountTypes = owner ? undefined : ownerTypes;
+  const ownerKey = JSON.stringify([ownerSearch, ownerTypes ?? null]);
+  const accountKey = JSON.stringify([owner?.id ?? null, accountSearch, accountTypes ?? null]);
   const transactionKey = JSON.stringify([owner?.id ?? null, account?.id ?? null, transactionSearch]);
   const reduced = useSyncExternalStore(subscribeAppearance, readReducedMotion);
 
   // 검색·상위 선택이 바뀌면 key가 바뀌어 각 목록이 page=0부터 다시 조회한다.
-  const owners = useLedgerList((page, active) => source.owners({ query: ownerSearch, page }, active), ownerKey);
-  const accounts = useLedgerList((page, active) => source.accounts({ query: accountSearch, page, owner: owner?.id }, active), accountKey);
+  const owners = useLedgerList((page, active) => source.owners({
+    query: ownerSearch, page, ...(ownerTypes && { ownerTypes }),
+  }, active), ownerKey);
+  const accounts = useLedgerList((page, active) => source.accounts({
+    query: accountSearch, page, owner: owner?.id, ...(accountTypes && { ownerTypes: accountTypes }),
+  }, active), accountKey);
   const transactions = useLedgerList((page, active) => source.transactions({
     query: transactionSearch, page, owner: owner?.id, account: account?.id,
   }, active), transactionKey);
@@ -534,18 +575,28 @@ export function LedgerWorkspace({ source, code, caseRows, tableView = false, tar
     account: row => {
       if ((row?.id ?? null) === (account?.id ?? null)) return;
       if (tableView && !row && search.target === 'transaction') setSearch({ target: 'account', query: '' });
-      if (tableView && !owner && row?.ownerId) setOwner({ id: row.ownerId, name: row.ownerName });
+      if (tableView && !owner && row?.ownerId) setOwner({ id: row.ownerId, name: row.ownerName, entityType: row.ownerEntityType });
       setAccount(row); setTransaction(null);
     },
     transaction: row => setTransaction(row),
   };
   const selection = { owner, account, transaction };
   const linkedCases = source.kind === 'server' && !openedTarget ? undefined : caseRows;
-  const searchBar = <LedgerSearch target={searchTarget} query={search.query} onChange={setSearch} />;
+  // 고른 소유주(또는 소유주 없이 고른 계좌)가 새 유형에 들지 않으면 선택을 푼다. 목록에서 빠진 항목의 하위 목록이 남지 않게 한다.
+  const changeOwnerType = value => {
+    setOwnerType(value);
+    if (owner && !matchesOwnerType(owner.entityType, value)) select.owner(null);
+    else if (!owner && account && !matchesOwnerType(account.ownerEntityType, value)) select.account(null);
+  };
+  // 통합 테이블에서 거래만 바로 찾는 동안에는 소유주·계좌 목록이 보이지 않아 유형을 고를 수 없게 한다.
+  const searchBar = <LedgerSearch target={searchTarget} query={search.query} onChange={setSearch}
+    ownerType={typed ? { value: ownerType, onChange: changeOwnerType,
+      disabled: tableView && search.target === 'transaction' && !account } : undefined} />;
 
   if (tableView) return <Box className="ledger-tables" data-ledger-view="table" data-ledger-source={source.kind}>
     <LedgerHierarchy owners={owners} accounts={accounts} transactions={transactions} selection={selection}
-      select={select} search={searchBar} searchTarget={searchTarget.value} filtering={Boolean(searchQuery(searchTarget.value).trim())} />
+      select={select} search={searchBar} searchTarget={searchTarget.value} filtering={Boolean(searchQuery(searchTarget.value).trim())}
+      typed={typed} />
     <LinkedCaseTable transaction={transaction} caseRows={linkedCases} />
   </Box>;
 
@@ -568,11 +619,17 @@ export function LedgerWorkspace({ source, code, caseRows, tableView = false, tar
   return <Box className="ledger-components" data-ledger-view="cards" data-ledger-source={source.kind}>
     {searchBar}
     {pane('owners', '소유주', '명', owners, '조건과 일치하는 소유주가 없습니다.', ownerDownload(ownerRows),
-      <List key={listKey(owners, ownerKey)} label="소유주 목록" items={ownerRows.map(row => ({ id: row.id, title: row.name }))}
+      <List key={listKey(owners, ownerKey)} label="소유주 목록" items={ownerRows.map(row => ({
+        id: row.id, title: row.name, meta: row.entityType === undefined ? undefined : <OwnerTypeTag type={row.entityType} />,
+      }))}
         selected={ownerIndex} reduced={reduced} onSelect={(_, index) => select.owner(ownerRows[index])} />)}
     {pane('accounts', '계좌', '개', accounts, '조건과 일치하는 계좌가 없습니다.', accountDownload(accountRows),
       <List key={listKey(accounts, accountKey)} label={owner ? `${owner.name} 계좌 목록` : '계좌 목록'}
-        items={accountRows.map(row => ({ id: row.id, title: row.label }))}
+        items={accountRows.map(row => ({
+          id: row.id, title: row.label,
+          // 소유주를 고른 뒤의 계좌는 모두 그 소유주의 것이라 유형을 되풀이하지 않는다.
+          meta: owner || row.ownerEntityType === undefined ? undefined : <OwnerTypeTag type={row.ownerEntityType} />,
+        }))}
         selected={accountIndex} reduced={reduced} onSelect={(_, index) => select.account(accountRows[index])} />)}
     {pane('transactions', '거래', '건', transactions, '조건과 일치하는 거래가 없습니다.', transactionDownload(records, account),
       <List key={listKey(transactions, transactionKey)} label={account ? `${account.label} 거래 목록` : '거래 목록'}

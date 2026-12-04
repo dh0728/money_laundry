@@ -242,6 +242,120 @@ class AlertPostgresTests(unittest.TestCase):
         self.assertEqual(artifact['frozenLegacyCount'],1)
         self.assertEqual(artifact['unassignedReasons'],{'FROZEN_LEGACY':2})
 
+    # ----- Alert generation setting pinned to the run (alerts/alert_policy.py) -----
+    def pin(self, version, method='ALGORITHM', **params):
+        """Stand in for Spring's AlertInputStep: pin a setting with these values to the run."""
+        setting = self.admin.execute(
+            "INSERT INTO rules.alert_settings(method,params,policy_version,status,saved_at,applied_at,retired_at)"
+            " VALUES(%s,%s::jsonb,%s,'RETIRED',now(),now(),now()) RETURNING setting_id",
+            (method, json.dumps(params), version)).fetchone()[0]
+        self.admin.execute('UPDATE analysis.runs SET alert_setting_id=%s,alert_policy=%s::jsonb WHERE run_id=%s',
+                           (setting, json.dumps(dict(method=method, policyVersion=version, params=params)), self.run))
+
+    def save_pinned(self):
+        # save_alerts makes the pinned setting the module policy of its process; restore it for the next test.
+        from unittest.mock import patch
+        with patch('alerts.alert_pipeline.POLICY', POLICY):
+            save_alerts(self.admin, self.execution)
+
+    def test_pinned_setting_is_the_policy_of_the_run(self):
+        self.pin('alg-0123456789ab', core_max=32)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual(plan['action'], 'NEW')
+        self.assertEqual((plan['evidence']['policyVersion'], plan['evidence']['policy']['core_max']),
+                         ('alg-0123456789ab', 32))
+        self.assertEqual(self.artifact()['policyVersion'], 'alg-0123456789ab')
+
+    def test_alert_of_the_previous_setting_is_frozen(self):
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertEqual(plan['evidence']['policyVersion'], POLICY.version)
+        self.publish(plan['evidence'])
+        self.pin('alg-0123456789ab', core_max=32)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual((plan['action'], plan['reason']), ('NOOP', 'FROZEN_LEGACY'))
+        artifact = self.artifact()
+        self.assertEqual((artifact['policyVersion'], artifact['frozenLegacyCount']), ('alg-0123456789ab', 1))
+
+    def test_simple_link_setting_groups_seeds_that_share_an_account(self):
+        # The two seeds share account a (e -> a at 22:00, a -> b at 23:30).
+        self.pin('simple-0123456789ab', 'SIMPLE_LINK', link_gap_us=24 * 3_600_000_000)
+        self.save_pinned()
+        plan, = self.plans()
+        evidence = plan['evidence']
+        self.assertEqual((plan['action'], evidence['policyVersion']), ('NEW', 'simple-0123456789ab'))
+        self.assertEqual([s['txId'] for s in evidence['seeds']], sorted(self.ids[0::2]))
+        self.assertEqual([(w['kind'], w['tx_ids']) for w in evidence['witnesses']],
+                         [('SHARED_ACCOUNT', sorted(self.ids[0::2]))])
+        # Simple linking adds no CONNECTION and no CONTEXT members.
+        self.assertEqual({m['role'] for m in evidence['transactions']}, {'SEED'})
+        self.assertEqual(evidence['policy']['link_gap_us'], 24 * 3_600_000_000)
+        # An Alert of the algorithm is frozen under the simple setting like under any other.
+        self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+        self.admin.execute('DELETE FROM analysis.alert_plans WHERE run_id=%s', (self.run,))
+        self.admin.execute('UPDATE analysis.runs SET alert_setting_id=NULL,alert_policy=NULL WHERE run_id=%s', (self.run,))
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.publish(plan['evidence'])
+        self.pin('simple-0123456789ab', 'SIMPLE_LINK')
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual((plan['action'], plan['reason']), ('NOOP', 'FROZEN_LEGACY'))
+
+    def test_pinned_default_values_do_not_freeze_published_alerts(self):
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.publish(plan['evidence'])
+        # The setting screen's default row: same values, so the same policy version as before settings existed.
+        self.pin(POLICY.version, core_max=POLICY.core_max, span_max_us=POLICY.span_max_us)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertNotEqual(plan['reason'], 'FROZEN_LEGACY')
+        artifact = self.artifact()
+        self.assertEqual((artifact['policyVersion'], artifact['frozenLegacyCount']), (POLICY.version, 0))
+
+    # ----- rule seeds frozen on the run (AlertInputStep.freezeRuleSeeds) -----
+    def rule_seeds(self, seeds):
+        """Stand in for Spring's AlertInputStep: freeze {tx_id: [rule version ids]} on the run."""
+        document = dict(seeds={str(key): versions for key, versions in seeds.items()}, skippedVersionIds=[])
+        self.admin.execute('UPDATE analysis.runs SET rule_seeds=%s::jsonb WHERE run_id=%s', (json.dumps(document), self.run))
+        self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+        self.admin.execute('DELETE FROM analysis.alert_plans WHERE run_id=%s', (self.run,))
+
+    def test_rule_seed_joins_the_model_seed_it_is_linked_to(self):
+        model, rule = self.ids[0], self.ids[2]      # e -> a at 22:00 (rule), a -> b at 23:30 (model)
+        # Far below the threshold and below every promotion floor: only a rule can make it a seed.
+        self.admin.execute('UPDATE analysis.scores SET p_laundering=.001 WHERE run_id=%s AND tx_id=%s', (self.run, rule))
+        save_alerts(self.admin, self.execution)
+        self.assertNotIn(rule, [s['txId'] for plan in self.plans() for s in plan['evidence']['seeds']])
+        self.assertEqual(self.artifact()['ruleSeedCount'], 0)
+
+        # A seed outside the input (9999) is ignored; a seed the model chose too is only marked.
+        self.rule_seeds({rule: [7], model: [7, 8], 9999999: [7]})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertEqual(plan['action'], 'NEW')
+        seeds = {s['txId']: s for s in plan['evidence']['seeds']}
+        self.assertEqual(sorted(seeds), sorted((model, rule)))
+        self.assertEqual((seeds[rule]['rules'], seeds[model]['rules']), ([7], [7, 8]))
+        # Only the seed no model step chose is marked rule-only.
+        self.assertEqual((seeds[rule].get('ruleOnly'), seeds[model].get('ruleOnly')), (True, None))
+        self.assertLess(seeds[rule]['score'], seeds[rule]['threshold'])
+        self.assertEqual({m['txId']: m['role'] for m in plan['evidence']['transactions'] if m['role'] == 'SEED'},
+                         {model: 'SEED', rule: 'SEED'})
+        artifact = self.artifact()
+        self.assertEqual((artifact['ruleSeedCount'], artifact['ruleOnlySeedCount'], artifact['unscoredRuleSeedCount']),
+                         (2, 1, 0))
+
+    def test_seed_only_the_model_chose_keeps_its_shape(self):
+        # Evidence published before rule seeds existed must not change: no 'rules' key appears.
+        self.rule_seeds({})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertTrue(all('rules' not in seed for seed in plan['evidence']['seeds']))
+
     # ----- new-seed scope (alert_new_seed_design_20261022.md §3) -----
     def move(self, key, time):
         self.admin.execute('UPDATE analysis.input_transactions SET occurred_at=%s WHERE run_id=%s AND tx_id=%s',

@@ -261,10 +261,14 @@ class RuleDefinitionTests {
     rejected("FAN_IN", definition, "알 수 없는 항목입니다: sql");
     rejected("FAN_OUT", catalog.defaults("FAN_IN"), "정의의 템플릿이 룰의 템플릿과 다릅니다.");
 
-    // Alert 생성은 아직 고를 수 없다.
+    // Alert 생성은 템플릿이 허용할 때만 고를 수 있다. 거래 한 건이 대상인 LARGE_TX 는 허용하지 않는다.
     definition = catalog.defaults("FAN_IN");
     definition.put("then", "CREATE_ALERT");
-    rejected("FAN_IN", definition, "'Alert 생성' 은 아직 고를 수 없습니다.");
+    assertThat(check("FAN_IN", definition).canSave()).isTrue();
+    assertThat(check("FAN_IN", definition).definition()).containsEntry("then", "CREATE_ALERT");
+    definition = catalog.defaults("LARGE_TX");
+    definition.put("then", "CREATE_ALERT");
+    rejected("LARGE_TX", definition, "이 템플릿은 Alert 생성을 고를 수 없습니다.");
     definition = catalog.defaults("FAN_IN");
     definition.put("then", "DELETE_ACCOUNT");
     rejected("FAN_IN", definition, "THEN 을 골라야 합니다.");

@@ -352,6 +352,7 @@
   --case-graph-owner-port-stroke: 1.25px;
   --case-graph-owner-muted-opacity: .25;
   --case-graph-context-opacity: .4;
+  --case-graph-chip-fill-share: 16%;
   --case-graph-context-dash: 6;
   --case-graph-context-gap: 5;
   --case-graph-role-mark-stroke: 3px;

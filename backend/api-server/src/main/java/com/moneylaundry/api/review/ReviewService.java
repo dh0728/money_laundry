@@ -161,6 +161,7 @@ public class ReviewService {
           .add(number(row.get("alert_id")));
     var judged = judgments(ids);
     var edits = edits(ids);
+    var links = links(ids);
     // 빠진 거래도 편집 이력에 코드로 보여야 하므로 거래 정보에 포함한다.
     for (var list : edits.values())
       for (var edit : list) for (Object tx : (List<?>) edit.get("txIds")) txIds.add(number(tx));
@@ -197,7 +198,10 @@ public class ReviewService {
         item.put("readAt", instant(row.get("read_at")));
         item.put("reviewStartedAt", instant(row.get("review_started_at")));
         item.put("episodeId", row.get("linked_episode_id"));
-      } else item.put("linkedAlertIds", linked.getOrDefault(id, List.of()));
+      } else {
+        item.put("linkedAlertIds", linked.getOrDefault(id, List.of()));
+        item.put("links", links.getOrDefault(id, List.of()));
+      }
       var summary = object(row.get("summary"));
       for (String key : List.of("pendingCount", "sourceAlertIds", "primaryTypes"))
         item.put(key, summary.remove(key));
@@ -230,6 +234,7 @@ public class ReviewService {
       select t.tx_id as "txId",t.occurred_at as "occurredAt",
         f.service_account_id::text as "fromAccountId",r.service_account_id::text as "toAccountId",
         fe.display_name as "fromOwnerName",re.display_name as "toOwnerName",
+        fe.entity_type as "fromOwnerType",re.entity_type as "toOwnerType",
         t.amount_paid as "amountPaid",t.payment_currency as "paymentCurrency",
         t.payment_format as "paymentFormat",s.p_laundering as "launderingScore",
         coalesce(s.p_laundering>=j.threshold_value,false) as "suspicious"
@@ -307,6 +312,26 @@ public class ReviewService {
       if (detail.get("targetAlertId") != null)
         out.computeIfAbsent(number(detail.get("targetAlertId")), key -> new ArrayList<>())
             .add(edit);
+    }
+    return out;
+  }
+
+  /** Episode별 Alert 연결 기록(묶기·편입 TRANSFER, 해제 UNLINK, 해체 DISSOLVE)과 그때 적은 사유. 오래된 것부터 담는다. */
+  private Map<Long, List<Map<String, Object>>> links(Long[] ids) {
+    var out = new HashMap<Long, List<Map<String, Object>>>();
+    for (var row :
+        jdbc.queryForList(
+            "select e.episode_id,e.action,e.comment,e.business_at,e.snapshot::text as snapshot,u.name as actor from review.events e left join core.users u on u.user_id=e.actor_id where e.episode_id is not null and e.action in ('TRANSFER','UNLINK','DISSOLVE')"
+                + (ids == null ? "" : " and e.episode_id=any(?)")
+                + " order by e.event_id",
+            args(ids))) {
+      var link = new LinkedHashMap<String, Object>();
+      link.put("action", row.get("action"));
+      link.put("alertIds", object(row.get("snapshot")).get("alertIds"));
+      link.put("reason", row.get("comment"));
+      link.put("actor", row.get("actor"));
+      link.put("at", instant(row.get("business_at")));
+      out.computeIfAbsent(number(row.get("episode_id")), key -> new ArrayList<>()).add(link);
     }
     return out;
   }

@@ -3,6 +3,7 @@ import React from 'react';
 import { modelRiskBand } from '../features/settings/model-risk-settings';
 import { cautionAgeDays, isOverdueCaseAge } from '../features/investigation/case-age';
 import { seedOriginLabels } from '../features/investigation/seed-origin';
+import { ownerTypeLabel } from '../features/investigation/owner-type';
 import { ActionButton } from './primary-button';
 import { Text } from './layout-primitives';
 import { reviewStates } from '../lib/review-status';
@@ -116,6 +117,17 @@ export function SeedSourceTag({ origin }) {
   if (!spec) return null;
   return <span className="semantic-tag" data-tag="status" data-preset={spec.preset} data-tone={statusTones[spec.preset] ?? 'neutral'}
     data-emphasis="tint" title={spec.title}>{seedOriginLabels[origin]}</span>;
+}
+
+/**
+ * 소유주 유형. 유형을 싣지 않는 출처(undefined)에는 그리지 않는다. title에 서버가 준 원래 단어를 둔다.
+ * @param {{ type?: string | null }} props
+ */
+export function OwnerTypeTag({ type }) {
+  const label = ownerTypeLabel(type);
+  if (!label) return null;
+  return <span className="semantic-tag" data-tag="status" data-preset="neutral" data-tone="neutral" data-emphasis="tint"
+    title={type ? `소유주 유형 · ${type}` : '저장된 소유주 유형이 없습니다.'}>{label}</span>;
 }
 
 export function LinkTag({ code, href, children, className = '', ...props }) {

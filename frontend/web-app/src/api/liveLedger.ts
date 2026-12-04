@@ -7,11 +7,13 @@ export type LedgerFilters = {
   payments?: string[]
   query?: string
   directions?: string[]
+  /** 소유주 유형: Corporation · Partnership · Sole Proprietorship · Individual · OTHER. 소유주·계좌 목록만 거른다. */
+  ownerTypes?: string[]
   page?: number
   size?: number
 }
-export type LedgerOwner = { id: string; name?: string }
-export type LedgerAccount = { id: string; ownerId: string; ownerName?: string; bankId: number }
+export type LedgerOwner = { id: string; name?: string; entityType?: string | null }
+export type LedgerAccount = { id: string; ownerId: string; ownerName?: string; ownerEntityType?: string | null; bankId: number }
 export type LedgerTransaction = {
   txId: number
   occurredAt: string
@@ -19,6 +21,8 @@ export type LedgerTransaction = {
   toAccountId: string
   fromOwnerName?: string
   toOwnerName?: string
+  fromOwnerType?: string | null
+  toOwnerType?: string | null
   fromOwnerId: string
   toOwnerId: string
   fromBankId: number
@@ -40,9 +44,11 @@ export type LedgerTransaction = {
   judgement: 'SUSPICIOUS' | 'NORMAL' | 'UNANALYZED'
 }
 
-function query(filters: LedgerFilters, selection?: { owner?: string; account?: string }) {
+function query(filters: LedgerFilters, selection?: { owner?: string; account?: string }, ownerTypes = true) {
   const params = new URLSearchParams()
   if (filters.query) params.set('query', filters.query)
+  // 거래 목록은 소유주 유형으로 거르지 않는다. 보내면 서버가 400을 준다.
+  if (ownerTypes) filters.ownerTypes?.forEach(value => params.append('ownerTypes', value))
   if (selection?.account) filters.directions?.forEach(value => params.append('directions', value))
   if (filters.from) params.set('from', filters.from)
   if (filters.to) params.set('to', filters.to)
@@ -57,7 +63,7 @@ function query(filters: LedgerFilters, selection?: { owner?: string; account?: s
 
 export const fetchLedgerOwners = (filters: LedgerFilters, active?: () => boolean) => getJson<Page<LedgerOwner>>(`/api/v1/ledger/owners?${query(filters)}`, undefined, active)
 export const fetchLedgerAccounts = (filters: LedgerFilters, owner?: string, active?: () => boolean) => getJson<Page<LedgerAccount>>(`/api/v1/ledger/accounts?${query(filters, { owner })}`, undefined, active)
-export const fetchLedgerTransactions = (filters: LedgerFilters, account?: string, owner?: string, active?: () => boolean) => getJson<Page<LedgerTransaction>>(`/api/v1/ledger/transactions?${query(filters, { account, owner })}`, undefined, active)
+export const fetchLedgerTransactions = (filters: LedgerFilters, account?: string, owner?: string, active?: () => boolean) => getJson<Page<LedgerTransaction>>(`/api/v1/ledger/transactions?${query(filters, { account, owner }, false)}`, undefined, active)
 export const fetchPaymentFormats = (active?: () => boolean) => getJson<string[]>('/api/v1/review/payment-formats', undefined, active)
 
 

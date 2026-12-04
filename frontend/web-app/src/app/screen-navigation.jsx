@@ -11,12 +11,12 @@ import { Box, Text } from '../components/layout-primitives';
 let root;
 let currentNavigation;
 
-function NavigationSegments({ label, items, active, onSelect, reduced, linkTo }) {
+function NavigationSegments({ label, items, active, onSelect, onReselect, reduced, linkTo }) {
   return <RubberSegment
     key={reduced} aria-label={label} size="sm" radius={readChartNumber('--header-nav-radius', 24)} inset={0}
     equalSlots={false} draggable={false}
     tabThroughInactiveItems
-    items={items} value={active} onChange={onSelect} reducedMotion={reduced} linkTo={linkTo}
+    items={items} value={active} onChange={onSelect} onReselect={onReselect} reducedMotion={reduced} linkTo={linkTo}
     trackColor="transparent" thumbColor="var(--selection-surface)"
     textColor="var(--text)" activeTextColor="var(--selection-ink)"
     stretch={30} squash={1} speed={1.2}
@@ -38,9 +38,15 @@ function NavGroup({ id, items, label, onRoute, reduced }) {
     else document.getElementById('screen-navigation')?.querySelector('a[aria-current]')?.focus({ preventScroll: true });
   }
 
+  // 메뉴에 없는 하위 화면(Alert 생성 설정)에서는 선택돼 보이는 메뉴를 눌러 그 메뉴의 화면으로 돌아간다.
+  function reselect(value) {
+    const item = items.find(item => item.value === value);
+    if (item?.returns) onRoute(item.destination);
+  }
+
   const active = items.find(item => item.active)?.value ?? items[0].value;
   return <Box as="nav" id={id} className="screen-nav-pill segmented-navigation glass" aria-label={label}>
-    <NavigationSegments label={label} items={items} active={active} onSelect={select} reduced={reduced} />
+    <NavigationSegments label={label} items={items} active={active} onSelect={select} onReselect={reselect} reduced={reduced} />
   </Box>;
 }
 

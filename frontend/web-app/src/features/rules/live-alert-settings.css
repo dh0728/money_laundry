@@ -8,21 +8,49 @@
 }
 .workflow-alert-settings > * { min-inline-size: 0 }
 
-/* 값: 묶음마다 이름 · 설명 · 값 목록 */
+/* 값(보기 · 고치기): 머리, 묶는 방식, 묶음들 */
 .alert-setting-values { display: grid; gap: var(--aml-space-12); overflow-wrap: anywhere }
 .alert-setting-values :is(p, dl, dd) { margin: 0 }
-.alert-setting-group { display: grid; gap: var(--aml-space-6) }
-.alert-setting-group h3 {
+.alert-setting-head, .alert-setting-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--aml-space-8);
+}
+
+/* 묶음: 머리(이름 · 설명) 아래에 값이 한 줄씩 */
+.alert-setting-group {
+  border: var(--aml-stroke-divider) solid var(--divider);
+  border-radius: var(--aml-radius-control);
+  overflow: hidden;
+}
+.alert-setting-group-head {
+  display: grid;
+  gap: var(--aml-space-4);
+  padding: var(--aml-space-8) var(--aml-space-12);
+  background: var(--inner-surface);
+}
+.alert-setting-group-head h3 {
   margin: 0;
-  font-size: var(--aml-type-label-size);
+  font-size: var(--ui-font-size);
   font-weight: var(--aml-type-section-title-weight);
-  line-height: var(--aml-type-label-lineHeight);
 }
-/* 값마다 설명이 붙어 룰 상세의 사실 목록보다 칸을 넓게 잡는다 */
-.rule-condition-facts.alert-setting-facts {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--backtest-card-min-width)), 1fr));
-  gap: var(--aml-space-12);
+
+/* 값 한 줄: 이름 · 설명 | 값 | 안내. 세 칸의 너비는 모든 줄 · 모든 묶음에서 같고, 좁으면 아래로 내려간다 */
+.alert-setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--aml-space-8) var(--aml-space-16);
+  padding: var(--aml-space-8) var(--aml-space-12);
+  border-block-start: var(--aml-stroke-divider) solid var(--divider);
 }
+.alert-setting-row > * { min-inline-size: 0 }
+.alert-setting-row > dt { flex: 2 1 var(--backtest-card-min-width); display: grid; gap: var(--aml-space-4); color: var(--text) }
+.alert-setting-row > dd { flex: 1 1 var(--rule-condition-fact-min-width); display: grid; gap: var(--aml-space-4); justify-items: start }
+.alert-setting-value { font-variant-numeric: tabular-nums }
+.alert-setting-hint { color: var(--muted-text); font-size: var(--aml-type-caption-size) }
 .alert-setting-note { color: var(--muted-text); font-size: var(--aml-type-caption-size) }
 
 /* 고치기: 검증이 준 문제와 저장 · 적용 실패 문구 */

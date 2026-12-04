@@ -5,6 +5,7 @@ import { caseCsvDownloadEntry } from '../components/query-controls';
 import { LedgerWorkspace, CaseCards } from '../features/investigation/investigation-components';
 import { PreviewCaseTable } from '../features/investigation/preview-case-list-table';
 import { createSampleLedgerSource, createServerLedgerSource, pageOf } from '../features/investigation/ledger-source';
+import { ownerTypeGroup } from '../features/investigation/owner-type';
 import { dashboardRecordCodes } from '../mocks/dashboard-record-codes';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -63,6 +64,29 @@ describe('원장 서버 목록', () => {
     expect(transactions.content[0]).toMatchObject({
       code: 'T-9', id: '9', verdict: 'abnormal', incoming: true, timestamp: '2026-11-22 00:30', alertIds: [3], episodeIds: [4],
     });
+  });
+
+  it('소유주 유형: 서버 줄의 유형을 화면 줄에 싣고, 조건은 소유주·계좌 목록에만 보낸다', async () => {
+    const page = content => ({ content, page: 0, size: 20, totalElements: content.length, totalPages: 1 });
+    const api = {
+      fetchLedgerOwners: vi.fn(async () => page([{ id: 'o1', name: '김#00001', entityType: 'Individual' }, { id: 'o2', name: '무#00002', entityType: null }])),
+      fetchLedgerAccounts: vi.fn(async () => page([{ id: '1-0001', ownerId: 'o1', ownerEntityType: 'Corporation', bankId: 1 }])),
+      fetchLedgerTransactions: vi.fn(async () => page([{
+        txId: 9, occurredAt: '2026-11-21T15:30:00Z', fromAccountId: '1-0001', toAccountId: '2-0001', fromOwnerType: 'Corporation',
+        toOwnerType: 'Country', amountPaid: 5, paymentCurrency: 'USD', paymentFormat: 'Wire', judgement: 'NORMAL',
+      }])),
+    };
+    const source = createServerLedgerSource(api);
+    const owners = await source.owners({ query: '', page: 0, ownerTypes: ['Individual'] });
+    expect(api.fetchLedgerOwners).toHaveBeenLastCalledWith({ query: undefined, page: 0, size: 20, ownerTypes: ['Individual'] }, undefined);
+    expect(owners.content.map(row => row.entityType)).toEqual(['Individual', null]);
+    const accounts = await source.accounts({ query: '', page: 0, ownerTypes: ['OTHER'] });
+    expect(api.fetchLedgerAccounts).toHaveBeenLastCalledWith({ query: undefined, page: 0, size: 20, ownerTypes: ['OTHER'] }, undefined, undefined);
+    expect(accounts.content[0].ownerEntityType).toBe('Corporation');
+    // 거래 목록은 유형으로 거르지 않는다.
+    const transactions = await source.transactions({ page: 0, account: '1-0001', ownerTypes: ['OTHER'] });
+    expect(api.fetchLedgerTransactions).toHaveBeenLastCalledWith({ query: undefined, page: 0, size: 20 }, '1-0001', undefined, undefined);
+    expect(transactions.content[0]).toMatchObject({ from: { ownerType: 'Corporation' }, to: { ownerType: 'Country' } });
   });
 
   it('Sample 원장도 같은 계약으로 검색·분할한다', async () => {
@@ -161,6 +185,76 @@ describe('원장 화면 페이지와 더 보기', () => {
     await act(async () => { vi.advanceTimersByTime(300); });
     expect(screen.getByRole('button', { name: 'T-261111-00000002' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'T-261111-00000001' })).toBeNull();
+  });
+
+  it('소유주 유형을 고르면 소유주 목록을 page=0부터 다시 조회하고, 거래 조회에는 유형을 싣지 않으며, 줄마다 유형을 보인다', async () => {
+    vi.useFakeTimers();
+    const calls = { owners: [], accounts: [], transactions: [] };
+    const typedOwners = [{ id: 'o1', name: '법인 소유주', entityType: 'Corporation' }, { id: 'o2', name: '특수 계정', entityType: 'Country' }];
+    const source = {
+      kind: 'server',
+      locate: () => undefined,
+      async owners(params) {
+        calls.owners.push(params);
+        return pageOf(typedOwners.filter(row => !params.ownerTypes || params.ownerTypes.includes(ownerTypeGroup(row.entityType))), params.page);
+      },
+      async accounts(params) {
+        calls.accounts.push(params);
+        return pageOf(params.owner ? [{ id: 'a1', label: '계좌-1', ownerId: params.owner }] : [], params.page);
+      },
+      async transactions(params) {
+        calls.transactions.push(params);
+        return pageOf(params.account ? [{
+          id: 't1', code: 'T-1', openable: false, timestamp: '2026-11-22 09:00', amount: 10, currency: 'USD', method: '이체',
+          verdict: 'unjudged', incoming: false, from: { owner: 'a', code: 'x', ownerType: 'Country' },
+          to: { owner: 'b', code: 'y', ownerType: 'Individual' }, alertIds: [], episodeIds: [],
+        }] : [], params.page);
+      },
+    };
+    render(<LedgerWorkspace source={source} tableView />);
+    await flush();
+    expect(calls.owners.at(-1)).toEqual({ query: '', page: 0 });
+    expect(screen.getByTitle('소유주 유형 · Corporation')).toHaveTextContent('법인');
+    expect(screen.getByTitle('소유주 유형 · Country')).toHaveTextContent('기타 · Country');
+    expect(screen.getAllByText('상대 유형').length).toBeGreaterThan(0);
+
+    const choose = (...keys) => {
+      const select = screen.getByRole('combobox', { name: '소유주 유형' });
+      fireEvent.keyDown(select, { key: 'Enter' });
+      keys.forEach(key => fireEvent.keyDown(select, { key }));
+      fireEvent.keyDown(select, { key: 'Enter' });
+    };
+    choose('End'); // 기타
+    await flush();
+    expect(calls.owners.at(-1)).toEqual({ query: '', page: 0, ownerTypes: ['OTHER'] });
+    expect(screen.queryByTitle('소유주 유형 · Corporation')).toBeNull();
+
+    // 소유주를 고른 뒤의 계좌·거래 조회에는 유형을 싣지 않는다.
+    fireEvent.click(screen.getByRole('button', { name: '특수 계정의 계좌' }));
+    await flush();
+    expect(calls.accounts.at(-1)).toEqual({ query: '', page: 0, owner: 'o2' });
+    fireEvent.click(screen.getByRole('button', { name: '계좌-1의 거래' }));
+    await flush();
+    expect(calls.transactions.at(-1)).toMatchObject({ account: 'a1', owner: 'o2', page: 0 });
+    expect(calls.transactions.some(params => 'ownerTypes' in params)).toBe(false);
+    // 거래 줄의 상대 유형
+    expect(screen.getByTitle('소유주 유형 · Individual')).toHaveTextContent('개인');
+
+    // 고른 소유주가 새 유형에 들지 않으면 선택을 풀어 하위 목록이 남지 않게 한다.
+    choose('Home', 'ArrowDown'); // 법인
+    await flush();
+    expect(calls.owners.at(-1)).toEqual({ query: '', page: 0, ownerTypes: ['Corporation'] });
+    expect(screen.queryByRole('button', { name: '계좌-1의 거래' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '특수 계정의 계좌' })).toBeNull();
+    expect(screen.getByRole('button', { name: '법인 소유주의 계좌' })).toBeTruthy();
+  });
+
+  it('유형을 싣지 않는 Sample 원장에는 소유주 유형 선택과 상대 유형 열이 없다', async () => {
+    const source = createSampleLedgerSource(dashboardRecordCodes({ prefix: 'T', digits: 8 }));
+    render(<LedgerWorkspace source={source} tableView />);
+    await flush();
+    expect(screen.queryByRole('combobox', { name: '소유주 유형' })).toBeNull();
+    expect(screen.queryByText('상대 유형')).toBeNull();
   });
 
   it('늦게 도착한 이전 검색 응답이 현재 목록을 덮지 않는다', async () => {

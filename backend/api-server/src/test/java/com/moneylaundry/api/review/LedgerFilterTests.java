@@ -138,6 +138,105 @@ class LedgerFilterTests {
         .andExpect(jsonPath("$.totalElements").value(active));
   }
 
+  @Test
+  void owner_types_are_returned_and_filter_owner_and_account_lists() throws Exception {
+    type(ownerA, "Corporation");
+    type(ownerB, "Individual");
+    // t1은 a1(A) → b1(B)이다.
+    get("/api/v1/ledger/transactions?account=" + a1 + "&directions=OUT")
+        .andExpect(jsonPath("$.content[0].fromOwnerType").value("Corporation"))
+        .andExpect(jsonPath("$.content[0].toOwnerType").value("Individual"));
+    // b1의 거래에 나오는 소유주는 A·B·C, 계좌는 a1·a2·b1·c1이다.
+    get("/api/v1/ledger/owners?account=" + b1 + "&ownerTypes=Corporation")
+        .andExpect(jsonPath("$.totalElements").value(1))
+        .andExpect(jsonPath("$.content[0].id").value(ownerA.toString()))
+        .andExpect(jsonPath("$.content[0].entityType").value("Corporation"));
+    // 유형이 없는 소유주(C)는 OTHER다.
+    get("/api/v1/ledger/owners?account=" + b1 + "&ownerTypes=OTHER")
+        .andExpect(jsonPath("$.totalElements").value(1))
+        .andExpect(jsonPath("$.content[0].id").value(ownerC.toString()));
+    // 네 유형이 아닌 값도 OTHER이고, 고른 유형끼리는 OR이다.
+    type(ownerC, "Country");
+    get("/api/v1/ledger/owners?account=" + b1 + "&ownerTypes=OTHER&ownerTypes=Corporation")
+        .andExpect(jsonPath("$.totalElements").value(2))
+        .andExpect(
+            jsonPath("$.content[*].id")
+                .value(Matchers.containsInAnyOrder(ownerA.toString(), ownerC.toString())))
+        .andExpect(
+            jsonPath("$.content[*].entityType")
+                .value(Matchers.containsInAnyOrder("Corporation", "Country")));
+    get("/api/v1/ledger/accounts?account=" + b1 + "&ownerTypes=Individual")
+        .andExpect(jsonPath("$.totalElements").value(1))
+        .andExpect(jsonPath("$.content[0].id").value(b1))
+        .andExpect(jsonPath("$.content[0].ownerEntityType").value("Individual"));
+    // 소유주 조건과 함께 써도 둘 다 걸린다.
+    get("/api/v1/ledger/accounts?owner=" + ownerA + "&ownerTypes=Corporation")
+        .andExpect(jsonPath("$.totalElements").value(2))
+        .andExpect(jsonPath("$.content[*].id").value(Matchers.containsInAnyOrder(a1, a2)));
+    get("/api/v1/ledger/accounts?owner=" + ownerA + "&ownerTypes=Individual")
+        .andExpect(jsonPath("$.totalElements").value(0));
+    get("/api/v1/review/account-nodes?ids=" + a1)
+        .andExpect(jsonPath("$[0].ownerEntityType").value("Corporation"));
+  }
+
+  @Test
+  void owner_type_filter_on_unfiltered_lists_counts_the_tables() throws Exception {
+    type(ownerA, "Sole Proprietorship");
+    type(ownerB, "Individual");
+    String other =
+        "(entity_type is null or entity_type not in ('Corporation','Partnership','Sole Proprietorship','Individual'))";
+    int individuals =
+        jdbc.queryForObject(
+            "select count(*) from core.owners where entity_type='Individual'", Integer.class);
+    int soles =
+        jdbc.queryForObject(
+            "select count(*) from core.owners where entity_type='Sole Proprietorship'",
+            Integer.class);
+    int others =
+        jdbc.queryForObject("select count(*) from core.owners where " + other, Integer.class);
+    int otherAccounts =
+        jdbc.queryForObject(
+            "select count(*) from core.accounts a join core.owners e using(owner_id) where "
+                + other,
+            Integer.class);
+    get("/api/v1/ledger/owners?ownerTypes=Individual")
+        .andExpect(jsonPath("$.totalElements").value(individuals))
+        .andExpect(jsonPath("$.content[0].entityType").value("Individual"));
+    get("/api/v1/ledger/owners?ownerTypes=OTHER")
+        .andExpect(jsonPath("$.totalElements").value(others));
+    get("/api/v1/ledger/owners?ownerTypes=Individual&ownerTypes=OTHER")
+        .andExpect(jsonPath("$.totalElements").value(individuals + others));
+    get("/api/v1/ledger/accounts?ownerTypes=OTHER")
+        .andExpect(jsonPath("$.totalElements").value(otherAccounts));
+    // 값에 빈칸이 있는 유형.
+    mvc.perform(
+            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                    "/api/v1/ledger/owners")
+                .param("ownerTypes", "Sole Proprietorship")
+                .session(session))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalElements").value(soles))
+        .andExpect(jsonPath("$.content[0].entityType").value("Sole Proprietorship"));
+  }
+
+  @Test
+  void owner_type_filter_rejects_unknown_values_and_the_transaction_list() throws Exception {
+    for (String url :
+        java.util.List.of(
+            "/api/v1/ledger/owners?ownerTypes=Company",
+            "/api/v1/ledger/accounts?ownerTypes=corporation",
+            // 전체 거래 목록은 유형으로 거르지 않는다.
+            "/api/v1/ledger/transactions?ownerTypes=Corporation"))
+      mvc.perform(
+              org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url)
+                  .session(session))
+          .andExpect(status().isBadRequest());
+  }
+
+  private void type(UUID owner, String type) {
+    jdbc.update("update core.owners set entity_type=? where service_owner_id=?", type, owner);
+  }
+
   private org.springframework.test.web.servlet.ResultActions get(String url) throws Exception {
     return mvc.perform(
             org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url)
