@@ -50,6 +50,9 @@ public final class RuleCompiler {
   /** 경로형: 거래를 한 단계씩 따라가 길을 만든다. 조건은 정의의 path 에 있다. */
   private static final Set<String> PATH = Set.of("CYCLE", "RANDOM");
 
+  /** 2홉형: 출발 → 경유 → 도착. 평가하기 전에 {@link #EDGES} · {@link #hops} · {@link #legs} 로 이을 거래를 먼저 추린다. */
+  private static final Set<String> TWO_HOP = Set.of("SCATTER_GATHER");
+
   /** 값을 바꿔 다시 돌려 볼 수 있는 경로 값. 적중 조건 항목처럼 "이상"으로 건다. */
   public static final String MIN_HOPS = "minHops";
 
@@ -80,6 +83,11 @@ public final class RuleCompiler {
   /** 경로형 템플릿인가. 경로형은 {@link #walks} 로 길을 먼저 만들고 {@link #evaluate} 가 그 가운데 조건에 맞는 길을 고른다. */
   public static boolean path(Object template) {
     return template instanceof String key && PATH.contains(key);
+  }
+
+  /** 2홉형 템플릿인가. 2홉형은 이을 거래를 임시 표 rule_leg 에 먼저 만들고 {@link #evaluate} 가 그것을 읽는다. */
+  public static boolean twoHop(Object template) {
+    return template instanceof String key && TWO_HOP.contains(key);
   }
 
   /**
@@ -447,28 +455,22 @@ public final class RuleCompiler {
    * <p>검사 시점은 D 로 들어온 2단계 거래(경유 → D) 가운데, 그 경유 계좌가 기간 안에 S 에서 먼저(같은 분 포함) 받은 것이다. 그 시각을 포함해 직전 기간
    * 안에서 "S → 경유" 가 "경유 → D" 보다 먼저 있는 경유 계좌 수를 (S, D) 마다 센다. S 와 D 는 다른 계좌다. 근거 거래는 그 경유 계좌들의 경유 → D
    * 거래와, 기간 안에서 그 경유 계좌의 마지막 경유 → D 거래까지의 S → 경유 거래다.
+   *
+   * <p>이을 거래는 {@link #legs} 가 rule_leg 에 만들어 두었다(2단계 거래 × 출발 계좌, at1 은 그 시각까지의 마지막 1단계 시각). 여기서는
+   * 그것을 읽어 검사 시점마다 경유 계좌를 센다.
    */
   private static String scatterGather(String where, String days) {
     return """
         with params as (select make_interval(mins => ?) as span, ?::date as date_from, ?::date as date_to),
-        leg as (
-          -- 2단계 거래(경유 → 도착) × 출발 계좌. at1 은 그 시각까지의 마지막 1단계(출발 → 경유) 시각이다.
-          select w.tx_id, w.to_account_id as dest, v.from_account_id as source, w.from_account_id as mid,
-                 w.at as at2, w.business_date, max(v.at) as at1
-          from rule_ftx w cross join params p
-          join rule_ftx v on v.to_account_id = w.from_account_id and v.clean
-           and v.at <= w.at and v.at > w.at - p.span and v.from_account_id <> w.to_account_id
-          where w.clean
-          group by w.tx_id, w.to_account_id, v.from_account_id, w.from_account_id, w.at, w.business_date
-        ), trig as (
+        trig as (
           select distinct f.dest, f.source, f.at2 as at, f.business_date
-          from leg f, params p
+          from rule_leg f, params p
           where f.business_date between p.date_from and p.date_to%2$s
         ), mids as (
           -- 검사 시점 × 경유 계좌. at2max 는 그 경유 계좌가 기간 안에서 마지막으로 D 에 보낸 시각이다.
           select g.dest, g.source, g.at, g.business_date, r.mid, max(r.at2) as at2max
           from trig g cross join params p
-          join leg r on r.dest = g.dest and r.source = g.source and r.at2 <= g.at and r.at1 > g.at - p.span
+          join rule_leg r on r.dest = g.dest and r.source = g.source and r.at2 <= g.at and r.at1 > g.at - p.span
           group by g.dest, g.source, g.at, g.business_date, r.mid
         ), agg as (
           select dest, source, at, business_date, mid_count
@@ -478,7 +480,7 @@ public final class RuleCompiler {
         ), ev as (
           select m.dest, m.source, m.at, r.tx_id, null::timestamptz as at1
           from mids m cross join params p
-          join leg r on r.dest = m.dest and r.source = m.source and r.mid = m.mid
+          join rule_leg r on r.dest = m.dest and r.source = m.source and r.mid = m.mid
            and r.at2 <= m.at and r.at1 > m.at - p.span
           union all
           select m.dest, m.source, m.at, v.tx_id, v.at
@@ -496,6 +498,93 @@ public final class RuleCompiler {
         """
             .formatted(where, days)
         + PER_DAY;
+  }
+
+  /**
+   * 2홉형의 준비 ①: 세는 거래에서 서로 다른 (보낸 계좌 → 받는 계좌)만 남긴 표 rule_edge. 바쁜 계좌가 낀 거래는 뺀다. 세는 거래가 같으면 값을 바꿔 다시
+   * 돌릴 때 그대로 쓴다.
+   */
+  public static final String EDGES =
+      """
+      create temp table rule_edge on commit drop as
+      select distinct from_account_id as source, to_account_id as dest from rule_ftx where clean
+      """;
+
+  /**
+   * 2홉형의 준비 ②: 적중할 수 있는 (출발, 경유, 도착)만 rule_hop 에 담는다. 적중 조건이 "경유 계좌 수 ≥ k" 를 보장하면, 세는 거래 전체에서 공통 경유
+   * 계좌가 k 개에 못 미치는 (출발, 도착) 쌍은 어느 검사 시점에도 적중하지 못한다. 그런 쌍을 먼저 버려야 거래를 이을 때 조합이 터지지 않는다(실제 원장에서 거래끼리
+   * 바로 이으면 1억 줄을 넘어 쿼리 한도 안에 끝나지 않는다). 받는 계좌가 k 개 미만인 출발 계좌와 보낸 계좌가 k 개 미만인 도착 계좌도 같은 까닭으로 먼저 뺀다.
+   * 결과는 전부 이은 것과 같다.
+   *
+   * <p>? 순서: k 세 번.
+   */
+  public static Sql hops(Map<String, Object> definition) {
+    int floor = midCountFloor(definition.get("where"));
+    return new Sql(
+        """
+        create temp table rule_hop on commit drop as
+        with src as (select source from rule_edge group by source having count(*) >= ?),
+        dst as (select dest from rule_edge group by dest having count(*) >= ?)
+        select source, mid, dest from (
+          select x.source, x.dest as mid, y.dest, count(*) over (partition by x.source, y.dest) as mids
+          from rule_edge x join src on src.source = x.source
+          join rule_edge y on y.source = x.dest join dst on dst.dest = y.dest
+          where x.source <> y.dest) hop
+        where mids >= ?
+        """,
+        List.of(floor, floor, floor));
+  }
+
+  /**
+   * 2홉형의 준비 ③: rule_hop 의 (출발, 경유, 도착)마다 2단계 거래(경유 → 도착)와, 그 시각까지의 마지막 1단계(출발 → 경유) 시각 at1 을
+   * rule_leg 에 담는다. 1단계는 2단계보다 먼저(같은 분 포함)이고 기간 안이어야 한다. 쿼리 안의 중간 결과로 두지 않고 임시 표로 만들어 통계를 잡는다. 중간
+   * 결과로 두면 PostgreSQL 이 줄 수를 몰라 뒤의 조인을 줄마다 전부 맞대 보는 계획을 고른다.
+   *
+   * <p>? 순서: 기간(분).
+   */
+  public static Sql legs(Map<String, Object> definition) {
+    Number window = RuleDefinition.number(definition.get("windowMinutes"));
+    if (window == null) throw new IllegalArgumentException("기간이 없습니다.");
+    return new Sql(
+        """
+        create temp table rule_leg on commit drop as
+        with params as (select make_interval(mins => ?) as span)
+        select w.tx_id, w.to_account_id as dest, v.from_account_id as source, w.from_account_id as mid,
+               w.at as at2, w.business_date, max(v.at) as at1
+        from rule_hop c cross join params p
+        join rule_ftx v on v.from_account_id = c.source and v.to_account_id = c.mid and v.clean
+        join rule_ftx w on w.from_account_id = c.mid and w.to_account_id = c.dest and w.clean
+         and v.at <= w.at and v.at > w.at - p.span
+        group by w.tx_id, w.to_account_id, v.from_account_id, w.from_account_id, w.at, w.business_date
+        """,
+        List.of(window.intValue()));
+  }
+
+  /**
+   * 적중 조건이 보장하는 경유 계좌 수의 하한. ALL 은 조건들 가운데 가장 큰 하한, ANY 는 가장 작은 하한이다. "이하" · "미만" 처럼 아래를 막지 않는 조건과
+   * 빈 그룹은 1 이다(경유 계좌가 하나도 없는 쌍은 애초에 검사 시점이 없다).
+   */
+  static int midCountFloor(Object group) {
+    boolean any = group instanceof Map<?, ?> map && "ANY".equals(map.get("op"));
+    Integer floor = null;
+    for (Object item : RuleDefinition.items(group)) {
+      int each =
+          RuleDefinition.group(item) ? midCountFloor(item) : conditionFloor((Map<?, ?>) item);
+      floor = floor == null ? each : any ? Math.min(floor, each) : Math.max(floor, each);
+    }
+    return floor == null ? 1 : floor;
+  }
+
+  private static int conditionFloor(Map<?, ?> condition) {
+    Number value = RuleDefinition.number(condition.get("value"));
+    if (!"MID_COUNT".equals(condition.get("metric")) || value == null) return 1;
+    double floor =
+        switch (String.valueOf(condition.get("cmp"))) {
+          case "GTE", "EQ" -> Math.ceil(value.doubleValue());
+          case "GT" -> Math.floor(value.doubleValue()) + 1;
+          default -> 1;
+        };
+    return (int) Math.max(1, Math.min(floor, Integer.MAX_VALUE));
   }
 
   /**

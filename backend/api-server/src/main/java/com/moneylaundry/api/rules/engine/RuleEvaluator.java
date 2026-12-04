@@ -15,8 +15,9 @@ import org.springframework.stereotype.Component;
  * 룰을 원장에 돌린다. 계산은 PostgreSQL 이 하고 여기서는 순서만 잡는다.
  *
  * <p>임시 표를 쓴다. rule_busy(바쁜 계좌), rule_busy_side(바쁜 계좌 후보), rule_ftx(세는 거래를 통과한 거래),
- * rule_result(적중), 경로형은 rule_walk(길)도. 트랜잭션이 끝나면 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link
- * #begin} → {@link #busy} → {@link #filtered} → {@link #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
+ * rule_result(적중), 경로형은 rule_walk(길)도, 2홉형은 rule_edge · rule_hop · rule_leg(이을 거래)도. 트랜잭션이 끝나면
+ * 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link #begin} → {@link #busy} → {@link #filtered} → {@link
+ * #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
  *
  * <p>룰 쿼리는 한 번에 하나만 돈다. 백테스트와 일일 실행은 {@link #enter} 로 같은 줄에 서고 끝나면 {@link #leave} 로 비킨다. 이 서버 안에서만
  * 지켜진다.
@@ -284,7 +285,8 @@ public class RuleEvaluator {
 
   /**
    * 조건값만 바꿔 다시 돌린다. 세는 거래 · 기간 · 날짜가 앞의 {@link #run} 과 같고 값 하나만 다를 때 쓴다. 경로형은 앞에서 만든 길(rule_walk)을
-   * 다시 쓰므로 길을 한 번만 만든다.
+   * 다시 쓰므로 길을 한 번만 만든다. 2홉형은 앞에서 만든 거래 쌍(rule_edge)을 다시 쓰고, 값에 따라 달라지는 rule_hop · rule_leg 만 다시
+   * 만든다.
    */
   public Map<String, Object> rerun(Map<String, Object> definition, String from, String to) {
     return run(definition, from, to, false, true);
@@ -301,6 +303,22 @@ public class RuleEvaluator {
       jdbc.execute("drop table if exists rule_walk");
       jdbc.update(walks.text(), walks.args().toArray());
       jdbc.execute("analyze rule_walk");
+    }
+    if (RuleCompiler.twoHop(definition.get("template"))) {
+      // 이을 거래를 먼저 추린다. 거래 쌍(rule_edge)은 세는 거래만 따르므로 값만 바꿔 다시 돌릴 때는 그대로 쓴다.
+      if (!sameWalks) {
+        jdbc.execute("drop table if exists rule_edge");
+        jdbc.execute(RuleCompiler.EDGES);
+        jdbc.execute("analyze rule_edge");
+      }
+      var hops = RuleCompiler.hops(definition);
+      jdbc.execute("drop table if exists rule_hop");
+      jdbc.update(hops.text(), hops.args().toArray());
+      jdbc.execute("analyze rule_hop");
+      var legs = RuleCompiler.legs(definition);
+      jdbc.execute("drop table if exists rule_leg");
+      jdbc.update(legs.text(), legs.args().toArray());
+      jdbc.execute("analyze rule_leg");
     }
     var sql = RuleCompiler.evaluate(definition, from, to, listedDays);
     jdbc.execute("truncate rule_result");
