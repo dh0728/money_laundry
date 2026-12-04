@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TableBody, TableCell, TableHeader, TableRow } from '@/components/ui/table';
 import { CaseDataTable, RecordIdCell } from './case-table-components';
+import { FooterPagination } from '../../components/footer-pagination';
 import { ModelScoreTag, ReviewStatusTag, reviewStatusLabel, TransactionRoleTag, VerdictTag, verdictLabels } from '../../components/semantic-tags';
 import { isContextTransaction, transactionRoleLabel } from './case-graph-scope';
 import { currencyColumn, SortableTableHead, tableCount,
@@ -32,7 +33,7 @@ const analysisColumns = [
 const roleColumn = { name: '구분', value: row => transactionRoleLabel(row) };
 
 export function TransactionEvidenceTable({ title, transactions = [], showScore = false, analysis = false,
-  linkedSelection, selectionControl, highlightedCodes, activeCodes }) {
+  linkedSelection, selectionControl, highlightedCodes, pageSize, activeCodes }) {
   const scoresVisible = showScore || analysis;
   const rolesVisible = transactions.some(isContextTransaction);
   const baseHeaders = analysis ? analysisColumns : scoresVisible ? [columns[0], scoreColumn, ...columns.slice(1)] : columns;
@@ -44,6 +45,13 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
   const sorting = useTableSort(transactions.filter(row => (activeMethod === 'all' || row.method === activeMethod)
     && inDateRange(dateFromCode(row.code), range)));
   const selection = useTableSelection(sorting.rows, undefined, linkedSelection, selectionControl);
+  // pageSize를 주면 정렬·조건을 거친 결과를 그만큼씩 나눠 보인다. 정렬이나 조건을 바꾸면 첫 쪽으로 돌아간다.
+  const paged = pageSize > 0;
+  const pageKey = [sorting.active?.column, sorting.active?.direction, activeMethod, range?.from?.getTime(), range?.to?.getTime()].join(':');
+  const [paging, setPaging] = useState({ key: pageKey, page: 0 });
+  const pageCount = paged ? Math.max(1, Math.ceil(sorting.rows.length / pageSize)) : 1;
+  const page = Math.min(paging.key === pageKey ? paging.page : 0, pageCount - 1);
+  const shownRows = paged ? sorting.rows.slice(page * pageSize, (page + 1) * pageSize) : sorting.rows;
   const lastCode = transactions.map(row => row.code).sort().at(-1);
   const actions = {
     filter: methods.length > 1 ? { label: '결제 수단', value: activeMethod, onChange: setMethod,
@@ -67,7 +75,7 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
         </SortableTableHead>)}
       </TableRow></TableHeader>
       <TableBody>
-        {sorting.rows.map(row => {
+        {shownRows.map(row => {
           const { code, timestamp, from, to, amount, currency, method, status, verdict, score } = row;
           const context = isContextTransaction(row);
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined}
@@ -98,6 +106,8 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
         </TableCell></TableRow>}
       </TableBody>
     </CaseDataTable>
+    {paged && <FooterPagination compact label={`${title} 페이지 이동`} page={page} pageCount={pageCount} total={sorting.rows.length}
+      onPageChange={next => setPaging({ key: pageKey, page: next })} />}
   </Box>;
 }
 
