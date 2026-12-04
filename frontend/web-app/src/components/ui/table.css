@@ -24,6 +24,12 @@
   box-shadow: inset var(--aml-space-4) 0 var(--brand-accent, currentColor);
 }
 
+/* 지금 고른 묶음 밖의 행. 없애지 않고 색을 빼서 옅게 보인다(Episode 분석 탭의 소속 Alert 선택). */
+[data-slot="table-row"][data-case-muted] {
+  opacity: var(--case-graph-context-opacity);
+  filter: grayscale(1);
+}
+
 [data-slot="table-cell"][data-numeric="true"] {
   text-align: end;
   font-variant-numeric: tabular-nums;

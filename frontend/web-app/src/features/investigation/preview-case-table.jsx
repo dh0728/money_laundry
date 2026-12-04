@@ -32,7 +32,7 @@ const analysisColumns = [
 const roleColumn = { name: '구분', value: row => transactionRoleLabel(row) };
 
 export function TransactionEvidenceTable({ title, transactions = [], showScore = false, analysis = false,
-  linkedSelection, selectionControl, highlightedCodes }) {
+  linkedSelection, selectionControl, highlightedCodes, activeCodes }) {
   const scoresVisible = showScore || analysis;
   const rolesVisible = transactions.some(isContextTransaction);
   const baseHeaders = analysis ? analysisColumns : scoresVisible ? [columns[0], scoreColumn, ...columns.slice(1)] : columns;
@@ -72,6 +72,7 @@ export function TransactionEvidenceTable({ title, transactions = [], showScore =
           const context = isContextTransaction(row);
           return <TableRow key={code} data-verdict={verdict} data-selected={selection.has(code) || undefined}
             data-review-role={rolesVisible ? context ? 'context' : 'subject' : undefined}
+            data-case-muted={activeCodes && !activeCodes.has(code) || undefined}
             related={highlightedCodes?.has(code)} {...recordRowProps}>
             <RecordIdCell code={code} />
             {rolesVisible && <TableCell><TransactionRoleTag context={context} /></TableCell>}

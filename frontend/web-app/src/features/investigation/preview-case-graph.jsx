@@ -23,7 +23,7 @@ import { complexSankeySampleCode } from '../../mocks/dashboard-fixtures';
 import { buildCaseNetwork, casePlaybackCursor, contextOnly, graphRiskBand, graphTableSelection, graphVerdict, graphVerdictLabels,
   isContextTransaction, mergeCaseTransactions, sharedCaseEvidence, transactionRoleLabels, transactionsWithinHops } from './case-graph-scope';
 import { CountTag, LinkTag, ModelScoreTag } from '../../components/semantic-tags';
-import { assignCaseColorSlots, caseGroupColor, caseGroupShape, caseMembership, caseShapeClip } from '../graph/graph-case-groups';
+import { assignCaseColorSlots, caseGroupColor, caseGroupShape, caseMembership, caseShapeClip, toggleCase } from '../graph/graph-case-groups';
 import { ForceCaseCanvas } from '../graph/force-case-canvas';
 import { GraphIconButton, GraphPlayback, GraphZoomControls } from '../graph/preview-graph-controls';
 import { GraphFlowStroke, readGraphFlowDuration } from '../../components/charts/charts/graph-flow-pulse';
@@ -36,14 +36,24 @@ import { dataSeriesColors } from '@/components/charts/charts/chart-context';
 import { readChartNumber } from '@/components/charts/chart-design-values';
 
 function casesSharingEvidence(active, cases) {
+  // Episode의 관련 탭은 Episode 전체를 한 묶음으로 두고 바깥 Alert와 비교한다. 소속 Alert는 후보가 아니다.
+  const members = new Set(active.kind === 'Episode' ? active.linkedAlertCodes ?? [] : []);
   return cases.flatMap(record => {
-    if (record.code === active.code || (active.kind === 'Episode' && record.kind !== 'Alert')) return [];
+    if (record.code === active.code || members.has(record.code) || (active.kind === 'Episode' && record.kind !== 'Alert')) return [];
     const { transactions, accounts } = sharedCaseEvidence(active, record);
     const sharedTransactions = transactions.length;
     const sharedAccounts = accounts.length;
     return sharedTransactions || sharedAccounts ? [{ record, sharedTransactions, sharedAccounts }] : [];
   }).sort((a, b) => b.sharedTransactions - a.sharedTransactions || b.sharedAccounts - a.sharedAccounts ||
     a.record.code.localeCompare(b.record.code));
+}
+
+// Episode 분석 탭에서 구분해 그릴 소속 Alert. 하나뿐이면 구분할 필요가 없다.
+function episodeMembers(active, cases) {
+  if (active?.kind !== 'Episode') return [];
+  const codes = new Set(active.linkedAlertCodes ?? []);
+  const members = cases.filter(record => record.kind === 'Alert' && codes.has(record.code));
+  return members.length > 1 ? members : [];
 }
 
 const formatAmount = new Intl.NumberFormat('ko-KR');
@@ -54,7 +64,7 @@ function riskLegend() {
 const hopSteps = [1, 2, 3, 4, 5];
 const allGraphRelations = ':all-relations:';
 
-function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, onContextChange, hasContext, ownerView, sankeyView, anchor, hops, onHopsChange,
+function GraphSettings({ id, groups, baseId, showDetails, onDetailsChange, showContext, onContextChange, hasContext, ownerView, sankeyView, anchor, hops, onHopsChange,
   network, selection, onSelect, shownCases, highlightedCase, onHighlight, hiddenCases, onVisibilityChange,
   showSankeySample, accountCount, ownerCount }) {
   const trigger = useRef(null);
@@ -66,7 +76,7 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
     trigger.current?.focus({ preventScroll: true });
   }
   const caseEntry = ({ id, color, shape }) => {
-    const isBase = id === groups[0].id;
+    const isBase = id === baseId;
     const hidden = !isBase && hiddenCases.has(id);
     const interactive = shownCases.has(id);
     const membership = <>
@@ -76,10 +86,10 @@ function GraphSettings({ id, groups, showDetails, onDetailsChange, showContext, 
       {hidden ? <Text as="span">숨김</Text> : !interactive && <Text as="span">범위 밖</Text>}
     </>;
     return <Box as="li" key={id}>
-      <QueryCheck label={null} ariaLabel={`${id} 그래프 표시`} checked={!hidden} disabled={isBase}
-        onChange={checked => onVisibilityChange(id, checked)} />
+      {baseId && <QueryCheck label={null} ariaLabel={`${id} 그래프 표시`} checked={!hidden} disabled={isBase}
+        onChange={checked => onVisibilityChange(id, checked)} />}
       {interactive
-        ? <ActionButton aria-pressed={highlightedCase === id} onClick={() => onHighlight(id)}>{membership}</ActionButton>
+        ? <ActionButton aria-pressed={highlightedCase.has(id)} onClick={() => onHighlight(id)}>{membership}</ActionButton>
         : <Text as="span" className="preview-graph-case-included">{membership}</Text>}
     </Box>;
   };
@@ -333,7 +343,7 @@ function CaseSankey({ rows, linkAction, controlsHost, flowPulse, playing }) {
   </>;
 }
 
-function AccountBreakdown({ rows, linkedSelection, selectionControl }) {
+function AccountBreakdown({ rows, linkedSelection, selectionControl, activeCodes }) {
   const [owner, setOwner] = useState('all');
   const [range, setRange] = useState();
   const accounts = new Map();
@@ -371,6 +381,8 @@ function AccountBreakdown({ rows, linkedSelection, selectionControl }) {
         account.sentCount, money(account.sent), money(account.net)]))] : [],
   };
   const totalAccounts = new Set(rows.flatMap(row => [row.from.code, row.to.code])).size;
+  // 고른 Alert의 거래에 나오는 계좌만 진하게 두고 나머지는 옅게 보인다.
+  const activeAccounts = activeCodes && new Set(rows.flatMap(row => activeCodes.has(row.code) ? [row.from.code, row.to.code] : []));
   return <WorkflowTable label="연결 계좌" selection={selection} summary={tableCount(accounts.size, totalAccounts, '개', selection.selectedCount)}
     tools={lastCode ? <TableQueryTools actions={actions} /> : false}>
       <TableHeader><TableRow>
@@ -382,7 +394,8 @@ function AccountBreakdown({ rows, linkedSelection, selectionControl }) {
         <SortableTableHead sorting={sorting} column="outgoing" {...currencyColumn(row => Object.fromEntries(row.sent))}>송금 합계</SortableTableHead>
         <SortableTableHead sorting={sorting} column="net" {...currencyColumn(row => Object.fromEntries(row.net))}>순유입</SortableTableHead>
       </TableRow></TableHeader>
-      <TableBody>{sorting.rows.map(account => <TableRow key={account.code} data-selected={selection.has(account.code) || undefined}>
+      <TableBody>{sorting.rows.map(account => <TableRow key={account.code} data-selected={selection.has(account.code) || undefined}
+        data-case-muted={activeAccounts && !activeAccounts.has(account.code) || undefined}>
         <TableRowHead><Text as="code">{account.code}</Text></TableRowHead><TableCell>{account.owner}</TableCell>
         <TableCell>{formatAmount.format(account.receivedCount)}</TableCell><TableCell>{money(account.received)}</TableCell>
         <TableCell>{formatAmount.format(account.sentCount)}</TableCell><TableCell>{money(account.sent)}</TableCell>
@@ -391,6 +404,24 @@ function AccountBreakdown({ rows, linkedSelection, selectionControl }) {
       {!sorting.rows.length && <TableRow><TableCell colSpan={7}>현재 표시 범위에 계좌가 없습니다.</TableCell></TableRow>}
       </TableBody>
     </WorkflowTable>;
+}
+
+// Episode 분석 탭 하단 표 위의 소속 Alert 칩. 고른 Alert의 거래와 계좌만 진하게, 나머지는 옅게 보인다.
+function CaseHighlightBar({ groups, highlight, rows, onToggle, onClear }) {
+  const shown = new Set(rows.map(row => row.code));
+  return <Box as="ul" className="preview-graph-case-chips case-highlight-bar" aria-label="소속 Alert 선택">
+    <Box as="li"><ActionButton shape="pill" className="preview-graph-case-chip" aria-pressed={!highlight.size}
+      onClick={onClear}>전체</ActionButton></Box>
+    {groups.map(group => <Box as="li" key={group.id}>
+      <ActionButton shape="pill" className="preview-graph-case-chip" aria-pressed={highlight.has(group.id)}
+        style={{ '--case-graph-swatch-ink': group.color, '--case-graph-swatch-clip': caseShapeClip(group.shape) }}
+        onClick={() => onToggle(group.id)}>
+        <Text as="i" className="preview-graph-chip-swatch" aria-hidden="true" />
+        <Text as="code">{group.id}</Text>
+        <Text as="span">{[...group.transactionIds].filter(code => shown.has(code)).length}건</Text>
+      </ActionButton>
+    </Box>)}
+  </Box>;
 }
 
 function ComparisonEvidence({ active, candidates }) {
@@ -412,7 +443,7 @@ function ComparisonEvidence({ active, candidates }) {
 const candidateDropType = 'application/x-aml-case-id';
 const workspaceGraphSelections = new WeakMap();
 
-function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHost, caseGraphSelections, evidenceSelection, onComparedCases }) {
+function CaseGraph({ active, candidates, members = [], lens, related, evidenceHost, accountsHost, caseGraphSelections, evidenceSelection, onComparedCases }) {
   const bundleNoticeHost = useRef(null);
   const selectedEvidence = useCaseEvidenceSelection(evidenceSelection);
   const alertTransactions = useMemo(() => new Set(active?.related.map(row => row.code)), [active]);
@@ -428,7 +459,8 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
     return colorSlotMemory.current;
   }, [candidateIds]);
   const [hiddenCases, setHiddenCases] = useState(() => initialSelection?.hiddenCases ?? new Set());
-  const [highlightedCase, setHighlightedCase] = useState(initialSelection?.highlightedCase);
+  // 강조 중인 Alert 집합. 칩마다 켜고 끌 수 있어 여러 Alert를 함께 강조한다.
+  const [highlightedCase, setHighlightedCase] = useState(() => initialSelection?.highlightedCase ?? new Set());
   const [selection, setSelection] = useState(initialSelection?.selection);
   const [selectedCodes, setSelectedCodes] = useState(initialSelection?.selectedCodes);
   const [tablePicks, setTablePicks] = useState(() => initialSelection?.tablePicks ?? new Map());
@@ -438,7 +470,7 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
   const [showContext, setShowContext] = useState(initialSelection?.showContext ?? false);
   useLayoutEffect(() => {
     if (!scopeKey) return;
-    if (candidateIds.size || hiddenCases.size || highlightedCase || selection || tablePicks.size || hops !== 3 || !showDetails || showContext) {
+    if (candidateIds.size || hiddenCases.size || highlightedCase.size || selection || tablePicks.size || hops !== 3 || !showDetails || showContext) {
       caseGraphSelections.set(scopeKey, { candidateIds, hiddenCases, highlightedCase, selection, selectedCodes, tablePicks, hops, showDetails, showContext });
     } else {
       caseGraphSelections.delete(scopeKey);
@@ -461,11 +493,14 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
     if (related) onComparedCases?.(compared, bundleNoticeHost.current);
   }, [related, compared, onComparedCases]);
   const comparedCases = useMemo(() => [active, ...compared].filter(Boolean), [active, compared]);
+  // 관련 탭은 기준(Episode면 Episode 전체)과 비교 Alert를, Episode 분석 탭은 소속 Alert를 도형으로 구분한다.
   const groups = useMemo(() => related ? comparedCases.map(record => {
     const slot = record === active ? 0 : colorSlots.get(record.code) ?? 1;
     return { id: record.code, transactionIds: new Set(record.related.map(row => row.code)),
       color: caseGroupColor(slot), shape: caseGroupShape(slot) };
-  }) : [], [active, colorSlots, comparedCases, related]);
+  }) : members.map((record, slot) => ({ id: record.code, transactionIds: new Set(record.related.map(row => row.code)),
+    color: caseGroupColor(slot), shape: caseGroupShape(slot) })), [active, colorSlots, comparedCases, members, related]);
+  const baseId = related ? active?.code : undefined;
   const shownGroups = useMemo(() => groups.filter(group => group.id === active?.code || !hiddenCases.has(group.id)),
     [active, groups, hiddenCases]);
   const transactions = useMemo(() => mergeCaseTransactions(comparedCases.filter(record => record === active || !hiddenCases.has(record.code)))
@@ -488,8 +523,11 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
     [anchor, scopedRows, currentGraph]);
   const shownCases = useMemo(() => new Set(caseMembership(shownGroups,
     new Set(visible.edges.flatMap(edge => [...edge.codes])))), [shownGroups, visible]);
-  const shownHighlight = shownCases.has(highlightedCase) ? highlightedCase : undefined;
-  const emphasizedTransactions = groups.find(group => group.id === shownHighlight)?.transactionIds;
+  const shownHighlight = useMemo(() => new Set([...highlightedCase].filter(id => shownCases.has(id))),
+    [highlightedCase, shownCases]);
+  const emphasizedTransactions = shownHighlight.size
+    ? new Set(groups.flatMap(group => shownHighlight.has(group.id) ? [...group.transactionIds] : [])) : undefined;
+  const toggleHighlight = id => setHighlightedCase(previous => toggleCase(previous, id));
   const scopedFlowPulse = flowPulse && scopedRows.some(row => row.code === flowPulse.code)
     && (!emphasizedTransactions || emphasizedTransactions.has(flowPulse.code)) ? flowPulse : undefined;
   const evidence = useMemo(() => selectedEdge
@@ -605,7 +643,7 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
     if (include && hiddenCases.has(record.code)) setCaseVisible(record.code, true);
     if (!include && selected && !comparedCases.some(entry => entry.code !== record.code &&
         entry.related.some(row => (selectedCodes ?? selected.codes).has(row.code)))) select();
-    if (!include && highlightedCase === record.code) setHighlightedCase(undefined);
+    if (!include && highlightedCase.has(record.code)) toggleHighlight(record.code);
   };
   function setCaseVisible(id, visible) {
     if (id === active?.code) return;
@@ -673,7 +711,7 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
             data-case-drop-active={draggingCase || undefined} onDragOver={related ? acceptCandidate : undefined}
             onDrop={related ? dropCandidate : undefined}>
             <Box as="header" className="preview-graph-center-heading">
-              <GraphSettings id={settingsId} groups={groups}
+              <GraphSettings id={settingsId} groups={groups} baseId={baseId}
                 showDetails={showDetails} onDetailsChange={setShowDetails}
                 showContext={showContext} onContextChange={setShowContext}
                 hasContext={transactions.some(isContextTransaction)} ownerView={ownerView} sankeyView={sankeyView} anchor={anchor} hops={hops}
@@ -683,7 +721,7 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
                 hiddenCases={hiddenCases} onVisibilityChange={setCaseVisible}
                 accountCount={visible.nodes.length}
                 ownerCount={ownerView ? new Set(visible.nodes.map(node => node.owner).filter(Boolean)).size : undefined}
-                onHighlight={id => setHighlightedCase(previous => previous === id ? undefined : id)} />
+                onHighlight={toggleHighlight} />
               <Box className="preview-graph-metadata">
                 {hasSelection && <Box className="semantic-tag-group">
                   <Text as="span" className="preview-graph-scope-label">선택 범위 최고</Text>
@@ -711,16 +749,16 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
             {network.nodes.length > 0 && <Box className="preview-graph-actions">
               {groups.length > 1 && <Box as="ul" className="preview-graph-case-chips" aria-label="그래프의 Alert 구분">
                 {groups.map(group => {
-                  const isBase = group.id === active?.code;
+                  const isBase = group.id === baseId;
                   const hidden = !isBase && hiddenCases.has(group.id);
                   const shown = !hidden && shownCases.has(group.id);
                   return <Box as="li" key={group.id}>
                     <ActionButton shape="pill" surface="floating" className="preview-graph-case-chip"
-                      aria-pressed={shownHighlight === group.id} disabled={!shown || sankeyView}
+                      aria-pressed={shownHighlight.has(group.id)} disabled={!shown || sankeyView}
                       title={sankeyView ? '생키 보기에서는 Alert별 강조를 하지 않습니다' : hidden ? '그래프 설정에서 숨긴 Alert'
                         : !shown ? '현재 표시 범위에 거래가 없습니다' : undefined}
                       style={{ '--case-graph-swatch-ink': group.color, '--case-graph-swatch-clip': caseShapeClip(group.shape) }}
-                      onClick={() => setHighlightedCase(previous => previous === group.id ? undefined : group.id)}>
+                      onClick={() => toggleHighlight(group.id)}>
                       <Text as="i" className="preview-graph-chip-swatch" aria-hidden="true" />
                       <Text as="code">{group.id}</Text>{isBase && <Text as="span">기준</Text>}
                       <Text as="span">{group.transactionIds.size}건</Text>
@@ -738,12 +776,16 @@ function CaseGraph({ active, candidates, lens, related, evidenceHost, accountsHo
       </Box>}
     </Panel>
     {related && <ComparisonEvidence active={active} candidates={compared} />}
-    {evidenceHost && createPortal(<TransactionEvidenceTable title={evidenceHost.dataset.caseEvidence}
-      transactions={evidence} analysis={!related}
+    {evidenceHost && createPortal(<>
+      {!related && groups.length > 0 && <CaseHighlightBar groups={groups} highlight={highlightedCase} rows={evidence}
+        onToggle={toggleHighlight} onClear={() => setHighlightedCase(new Set())} />}
+      <TransactionEvidenceTable title={evidenceHost.dataset.caseEvidence}
+      transactions={evidence} analysis={!related} activeCodes={related ? undefined : emphasizedTransactions}
       linkedSelection={evidenceSelection ? undefined : linkedSelection?.transactions}
       highlightedCodes={evidenceSelection ? linkedSelection?.transactions : undefined}
-      selectionControl={selectionControl('transactions', pickedTransactions)} />, evidenceHost)}
+      selectionControl={selectionControl('transactions', pickedTransactions)} /></>, evidenceHost)}
     {accountsHost && createPortal(<AccountBreakdown rows={evidence} linkedSelection={linkedSelection?.accounts}
+      activeCodes={related ? undefined : emphasizedTransactions}
       selectionControl={selectionControl('accounts', pickedAccounts)} />, accountsHost)}
   </>;
 }
@@ -761,7 +803,8 @@ export function mountCaseGraph(host, { active, cases, evidenceSelection, onCompa
     related={related} lens={host.dataset.lens ?? 'pattern'} evidenceHost={evidenceHost} accountsHost={accountsHost}
     caseGraphSelections={caseGraphSelections} evidenceSelection={evidenceSelection} onComparedCases={onComparedCases} />);
   const update = ({ active, cases }) => {
-    caseData = { active, candidates: related && active ? casesSharingEvidence(active, cases) : [] };
+    caseData = { active, candidates: related && active ? casesSharingEvidence(active, cases) : [],
+      members: related ? [] : episodeMembers(active, cases) };
     render();
   };
   update({ active, cases });
