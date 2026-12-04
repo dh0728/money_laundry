@@ -87,8 +87,12 @@ public class RuleEvaluator {
    * 필터를 걸기 전의 원장 전체로 센다. 자기 자신에게 보낸 거래는 세지 않는다.
    *
    * <p>두 단계로 센다. 원장 전체의 구간 합을 구하면 거래가 몇 건뿐인 계좌까지 전부 정렬해야 해서 큰 원장에서 쿼리 한도를 넘는다. ① 방향별 전체 건수가 busyMax
-   * 를 넘는 계좌만 후보로 추린다(조건 없이 인덱스만 읽는다. 전체 건수가 busyMax 이하면 어느 구간도 넘을 수 없고, 조건을 걸면 건수는 줄 뿐이라 빠지는 계좌가
-   * 없다) ② 후보의 거래만 읽어 구간 합을 구한다. 결과는 원장 전체로 구한 것과 같다.
+   * 를 넘는 계좌만 후보로 추린다(전체 건수가 busyMax 이하면 어느 구간도 넘을 수 없고, 조건을 걸면 건수는 줄 뿐이라 빠지는 계좌가 없다) ② 후보의 거래만 읽어
+   * 구간 합을 구한다. 결과는 원장 전체로 구한 것과 같다.
+   *
+   * <p>두 단계 모두 표를 읽지 않고 인덱스만 읽게 썼다(transactions_from_time, transactions_to_time,
+   * transactions_pair_time). 후보는 거래가 몰린 계좌라 그 거래가 원장 전체에 흩어져 있고, 표에서 읽으면 캐시에 없을 때 디스크를 수십만 쪽 읽어 한도를
+   * 넘는다. 그래서 인덱스에 없는 열을 쓰지 않는다. 받은 쪽은 받은 거래 전부에서 자기 자신에게 보낸 거래를 뺀다(받은 쪽 인덱스에는 보낸 계좌가 없다).
    *
    * @param known 같은 실행에서 이미 구한 목록. null 이면 원장에서 다시 센다
    * @return 바쁜 계좌의 account_id
@@ -110,9 +114,14 @@ public class RuleEvaluator {
       for (Long account : known) jdbc.update("insert into rule_busy values(?)", account);
       return known;
     }
-    String upTo = until == null ? "" : " and t.business_date <= ?::date";
+    // 날짜는 거래 기준일(business_date) 대신 거래 시각으로 건다. 적재가 "거래 시각의 날짜(Asia/Seoul) = 거래 기준일"이 아닌 줄을 거절하므로
+    // 둘은 같고, business_date 는 인덱스에 없어 쓰면 표를 읽게 된다.
+    String upTo =
+        until == null
+            ? ""
+            : " and t.occurred_at < (?::date + 1)::timestamp at time zone 'Asia/Seoul'";
     var args = new ArrayList<Object>();
-    if (until != null) args.addAll(List.of(until, until));
+    if (until != null) args.addAll(List.of(until, until, until));
     args.add(busyMax);
     // ① 후보. side 0 은 보낸 쪽, 1 은 받은 쪽이다.
     jdbc.execute(
@@ -140,10 +149,19 @@ public class RuleEvaluator {
             where b.side = 0 and t.from_account_id <> t.to_account_id%2$s
             group by b.account_id, date_trunc('minute', t.occurred_at)
             union all
-            select b.account_id, 1, date_trunc('minute', t.occurred_at), count(*)
-            from rule_busy_side b join ledger.transactions t on t.to_account_id = b.account_id
-            where b.side = 1 and t.from_account_id <> t.to_account_id%2$s
-            group by b.account_id, date_trunc('minute', t.occurred_at)
+            select account_id, 1, at, sum(n) from (
+              select b.account_id, date_trunc('minute', t.occurred_at) as at, count(*) as n
+              from rule_busy_side b join ledger.transactions t on t.to_account_id = b.account_id
+              where b.side = 1%2$s
+              group by b.account_id, date_trunc('minute', t.occurred_at)
+              union all
+              select b.account_id, date_trunc('minute', t.occurred_at), -count(*)
+              from rule_busy_side b join ledger.transactions t
+                on t.from_account_id = b.account_id and t.to_account_id = b.account_id
+              where b.side = 1%2$s
+              group by b.account_id, date_trunc('minute', t.occurred_at)
+            ) received
+            group by account_id, at having sum(n) > 0
           ) per_minute
         ) windowed
         where total > ?
