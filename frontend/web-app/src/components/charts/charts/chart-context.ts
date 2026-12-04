@@ -54,7 +54,7 @@ export const chartCssVars = {
   indicatorColor: "var(--aml-sky-050)",
   indicatorSecondaryColor: "var(--aml-pink-050)",
   markerBackground: "var(--information-panel-surface)",
-  markerBorder: "var(--border)",
+  markerBorder: "var(--divider)",
   markerForeground: "var(--text)",
   badgeBackground: "var(--information-panel-surface)",
   badgeForeground: "var(--text)",

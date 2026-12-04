@@ -22,10 +22,10 @@ const isDashboard = path => path.startsWith('src/features/dashboard/')
 const dashboardDependencies = new Set(['react', 'date-fns', 'lucide-react'])
 const nativeControls = new Set(['button', 'input', 'select', 'textarea'])
 const nativeControlOwners = new Set([
-  'data-table/data-table-column-header.tsx', 'query-controls.jsx', 'search-field.jsx',
+  'query-controls.jsx', 'search-field.jsx',
   'react-bits/BellToggle.jsx', 'react-bits/BranchedMenu.tsx', 'react-bits/GlideSelect.tsx',
-  'react-bits/RubberSegment.tsx', 'react-bits/SpringCheck.tsx', 'react-bits/Stepper.tsx',
-  'ui/checkbox.tsx', 'ui/input.tsx', 'ui/radio-group.tsx', 'ui/select.tsx', 'ui/sidebar.tsx', 'ui/textarea.tsx',
+  'react-bits/RubberSegment.tsx', 'react-bits/SpringCheck.tsx',
+  'ui/input.tsx', 'ui/radio-group.tsx', 'ui/select.tsx', 'ui/textarea.tsx',
 ].map(file => `src/components/${file}`))
 const designTokenName = /^--(?:aml-|palette-)/
 const dashboardPaintProperty = /^(?:color|background(?:-color)?|fill|stroke|outline-color|border(?:-[a-z-]+)?-color)$/
@@ -65,9 +65,9 @@ const TEMPLATE_COLOR = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*[^)]*$/
 const VAR_REF = /var\(\s*(--[\w-]+)\s*\)/g
 // 런타임·라이브러리가 넣는 변수(Tailwind·Radix·react-day-picker·sonner 등)
 const RUNTIME_VAR = /^--(tw-|radix-|rdp-|spacing$|color-|font-|text-|radius-|shadow-|inset-shadow-|drop-shadow-|ease-|animate-|breakpoint-|container-|default-|blur-|perspective-|aspect-|leading-|tracking-|width-|normal-|offset$|initial-|front-|gap$|toast-|sidebar-width|swipe-)/
-// 화면 묶음(진입 HTML)마다 불러오는 CSS가 다르다(index·components = preview-design-system, ant-review = theme.css).
+// 화면 묶음(진입 HTML)마다 불러오는 CSS가 다를 수 있다.
 // 파일이 속한 모든 묶음에서 정의된 변수만 정의된 것으로 본다. 어느 묶음에도 안 닿는 파일(테스트·main.tsx 쪽)은 src 전체 정의로 본다.
-const ENTRY_HTML = ['index.html', 'components.html', 'ant-review.html']
+const ENTRY_HTML = ['index.html', 'components.html']
 const MODULE_EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '/index.ts', '/index.tsx', '/index.js']
 const varDefinitions = text => [...text.matchAll(/(--[\w-]+)\s*['"`]?\s*:/g), ...text.matchAll(/['"`](--[\w-]+)['"`]/g)].map(match => match[1])
 function resolveModule(from, spec) {
@@ -203,8 +203,7 @@ const onStrings = check => ({
 })
 
 const eslintRules = {
-  // 달력(ui/calendar.tsx)의 주 번호 칸은 react-day-picker 격자라 데이터 표가 아니다.
-  'component-table-markup': eslintRule('component/table-markup', ({ path, report }) => ['src/components/ui/table.tsx', 'src/components/ui/calendar.tsx'].includes(path) ? {} : {
+  'component-table-markup': eslintRule('component/table-markup', ({ path, report }) => path === 'src/components/ui/table.tsx' ? {} : {
     JSXOpeningElement(node) { if (TABLE_TAGS.has(jsxName(node))) report(node, `<${jsxName(node)}> 대신 components/ui/table의 Table 부품을 쓴다.`) },
     ...onStrings((node, value) => { if (/<table\b(?![^>]*data-slot=["']table["'])/i.test(value)) report(node, '문자열 <table>에는 공용 표 규격 data-slot="table"을 붙인다.') }),
   }),

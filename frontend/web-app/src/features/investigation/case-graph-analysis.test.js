@@ -3,7 +3,6 @@ import { act, fireEvent, renderHook, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCaseNetwork, contextOnly, graphRiskBand, graphTableSelection, graphVerdict, transactionRoleLabel,
   transactionRoleSummary, transactionsWithinHops } from './case-graph-scope';
-import { caseAccountLayout } from './case-pattern-layout';
 import { caseSankeyGraph, layoutCaseSankey } from './case-sankey-data';
 import { sankeyLinkPath } from '@/components/charts/charts/sankey/sankey-path';
 import { ownerGraphLayout, ownerTransferPath } from '../graph/owner-graph-layout';
@@ -517,18 +516,6 @@ describe('case graph analysis', () => {
     expect(paths.map(path => path.includes(' H '))).toEqual([false, false, true, true]);
   });
 
-  it('only claims pattern placement when supported and otherwise shows actual direction', () => {
-    const hub = account('A');
-    const rows = [transfer('T1', hub, account('B'), 75)];
-    const single = caseAccountLayout(buildCaseNetwork(rows), 'Fan-out 82%');
-    expect(single.kind).toBe('direction');
-    expect(single.positions.A.x).toBeLessThan(single.positions.B.x);
-    const fanOut = caseAccountLayout(buildCaseNetwork([...rows, transfer('T2', hub, account('C'), 20)]), 'Fan-out 82%');
-    expect(fanOut.kind).toBe('pattern');
-    expect(fanOut.positions.B.x).toBe(fanOut.positions.C.x);
-    expect(fanOut.positions.B.y).not.toBe(fanOut.positions.C.y);
-  });
-
   it('keeps unknown owners as separate accounts across the graph, hops and flow chart', () => {
     const rows = [
       { ...transfer('T1', account('A1', null), account('B1', 'X'), 70), currency: 'KRW', amount: 100 },
@@ -538,18 +525,6 @@ describe('case graph analysis', () => {
       .toEqual([['A1', 'X'], ['A2', 'Y']]);
     expect(transactionsWithinHops(rows, 'A1', 1, true).map(row => row.code)).toEqual(['T1']);
     expect(caseSankeyGraph(rows, true).nodes.map(node => node.name)).toEqual(['A1', 'X', 'A2', 'Y']);
-  });
-
-  it('recognizes fixture abbreviations and preserves a scatter-gather diamond', () => {
-    const rows = [
-      transfer('T1', account('A'), account('B'), 75), transfer('T2', account('A'), account('C'), 75),
-      transfer('T3', account('B'), account('D'), 75), transfer('T4', account('C'), account('D'), 75),
-    ];
-    const { kind, positions } = caseAccountLayout(buildCaseNetwork(rows), 'SC-GA 82%');
-    expect(kind).toBe('pattern');
-    expect(positions.A.x).toBeLessThan(positions.B.x);
-    expect(positions.B.x).toBe(positions.C.x);
-    expect(positions.B.x).toBeLessThan(positions.D.x);
   });
 
   it('groups account rows by owner and keeps each transaction in its directional link and timestamp', () => {

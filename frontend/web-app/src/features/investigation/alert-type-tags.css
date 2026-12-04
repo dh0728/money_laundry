@@ -1,0 +1,25 @@
+.alert-type-bars {
+  display: grid;
+  gap: var(--aml-space-4);
+  margin: var(--aml-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.alert-type-bars > li {
+  display: grid;
+  grid-template-columns: calc(var(--aml-space-64) * 2) minmax(0, 1fr) var(--aml-space-64);
+  align-items: center;
+  gap: var(--aml-space-8);
+}
+.alert-type-bar {
+  block-size: var(--aml-space-8);
+  border-radius: var(--aml-radius-full);
+  background: var(--divider);
+  overflow: hidden;
+}
+.alert-type-bar-fill {
+  inline-size: var(--alert-type-share, 0%);
+  block-size: 100%;
+  background: var(--text);
+}
+.alert-type-bar-value { text-align: end; font-variant-numeric: tabular-nums }

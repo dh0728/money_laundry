@@ -29,6 +29,7 @@ import { modelRiskLabels } from '../settings/model-risk-settings';
 import { CaseRuleHits } from '../rules/case-rule-hits';
 import { caseAssigneeLabel } from './case-assignee';
 import './preview-case-overview.css';
+import { AlertTypeBars, CasePatternTags } from './alert-type-tags.jsx';
 import { Box, Heading, Stack, Text, TextParts } from '../../components/layout-primitives';
 import { dataSeriesColors, transactionTotalColor } from '@/components/charts/charts/chart-context';
 
@@ -62,7 +63,7 @@ function CaseIdentity({ row, evidence }) {
     <VerdictTag verdict={row.verdict} />
     {row.open && <CaseAgeTag days={row.elapsed} />}
     <ReviewStatusTag status={row.status} />
-    <PatternTag>{row.pattern}</PatternTag>
+    <CasePatternTags row={row} />
     <CaseActorTag>{reviewAssignee(row)}</CaseActorTag>
     {lead && <ModelScoreTag score={lead.score} />}
     {/* 주변 거래가 섞여 있으면 판정할 거래와 나눠 적는다. 볼 양이 건수만으로 가늠된다. */}
@@ -390,9 +391,10 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       content: <>
       <Text className="semantic-tag-group">
         {lead && <ModelScoreTag score={lead.score} />}
-        <PatternTag>{row.pattern}</PatternTag>
+        <CasePatternTags row={row} />
         <SeedSourceTag origin={row.seedOrigin} />
       </Text>
+      <AlertTypeBars type={row.alertType} />
       {/* 룰이 고른 씨앗이 있을 때만: 씨앗 가운데 모델과 룰이 겹친 것, 룰만 고른 것 */}
       {seedSourceSummary(row.seedSources) && <Text className="overview-note">{seedSourceSummary(row.seedSources)}</Text>}
       {focus && <Text><Text as="code">{focus.code}</Text>에 {focus.transactions.size}건 집중</Text>}

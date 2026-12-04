@@ -12,7 +12,7 @@ pnpm dev --host 127.0.0.1 --port 5215 --strictPort
 
 [Sample Login](http://127.0.0.1:5215/login?data=sample) → **관리자 테스트로 열기**
 
-컴포넌트 카탈로그(`/components.html`), 합성 데이터 검수(`/ant-review.html`, `VITE_API_MODE=fixture`), IBM 벤치마크(`/dashboard/all?data=ibm`)는 로컬 개발 서버에서 확인한다. 배포 빌드는 서비스 진입점(`index.html`)을 생성한다.
+컴포넌트 카탈로그(`/components.html`), IBM 벤치마크(`/dashboard/all?data=ibm`)는 로컬 개발 서버에서 확인한다. 배포 빌드는 서비스 진입점(`index.html`)을 생성한다.
 
 ## 공용 UI 수정
 
@@ -24,9 +24,7 @@ pnpm dev --host 127.0.0.1 --port 5215 --strictPort
 
 ## API 연결
 
-- 화면의 저장 호출부: [`saveEpisode`](src/app/layout.js)
-- 요청 생성: [`buildAlertTransfer`·`buildEpisodeUnlink`](src/api/reviewCommands.ts)
-- 요청 전송: [`submitReviewCommand`](src/api/liveReview.ts) · `POST /api/v1/review/commands`
-- 편입은 사건 `caseId`·`revision`과 기존 대상의 `targetCaseId`·`targetRevision` 사용. 해제는 대상 Episode의 `caseId`·`revision`과 소속 Alert의 `groupId` 사용.
-- 룰 화면은 [`ruleRepository`](src/features/rules/rule-repository.js)를 호출한다. 서비스 모드에서는 서버 저장소를, 로컬 샘플 모드에서는 `sessionStorage`를 사용한다.
-- `saveEpisode`는 서비스 모드에서 저장 후 서버 데이터를 다시 불러온다. 로컬 개발 서버는 `/api` 요청을 기본값 `127.0.0.1:8080`으로 전달한다.
+- 서비스 모드(`VITE_API_MODE=live`)에서 조사 동작은 [`live-actions.js`](src/features/investigation/live-actions.js)가 `/api/v1/review/...`로 보낸다. 판정, 거래 제외·이동(`transaction-edits`), Episode 생성·편입·해제가 여기에 있다.
+- 화면의 저장 호출부는 [`layout.js`](src/app/layout.js)의 `saveEpisode`·`editTransactions`이며, 저장 후 서버 데이터를 다시 불러온다.
+- 룰과 Alert 생성 설정은 [`rules.ts`](src/api/rules.ts)·[`alertSettings.ts`](src/api/alertSettings.ts)를 호출한다. 서비스 모드가 아니면 같은 화면이 샘플 응답으로 뜬다.
+- 로컬 개발 서버는 `/api` 요청을 기본값 `127.0.0.1:8080`으로 전달한다.

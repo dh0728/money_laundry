@@ -11,6 +11,7 @@ import { ActionButton } from './primary-button';
 import { FilterTag, reviewStates, reviewStatusLabel, VerdictTag, verdictLabels } from './semantic-tags';
 import { modelRiskBand, modelRiskLabels } from '../features/settings/model-risk-settings';
 import { hasRuleSeeds, reviewPriority, seedOriginOptions } from '../features/investigation/seed-origin';
+import { alertTypes } from '../features/investigation/alert-type.js';
 import { createPageCsvZip, printWorkspace } from '../lib/page-export';
 import { downloadVisualizations, hasVisualizations } from '../lib/preview-visual-export.js';
 import JellyRadio from './react-bits/JellyRadio';
@@ -175,12 +176,15 @@ function CalendarChevron({ orientation = 'left' }) {
 }
 
 const patternValue = row => row.pattern?.replace(/\s+\d+%$/, '');
+// Episode 는 묶인 Alert 들의 유형을 모두 가진다.
+const rowPatterns = row => row.patterns ?? [patternValue(row)];
 const elapsedValue = days => !Number.isFinite(days) ? undefined : days >= 7 ? 'week' : days >= 3 ? 'three-to-six' : 'under-three';
 const candidateValue = count => !Number.isFinite(count) ? undefined : count >= 6 ? 'many' : count >= 3 ? 'some' : count >= 1 ? 'few' : 'none';
 const identityOptions = values => values.map(value => ({ value, label: value }));
 
 function filterGroups(rows, scope) {
-  const patterns = [...new Set(rows.map(patternValue).filter(Boolean))];
+  // Alert 유형은 모델의 6유형 가운데 하나다. 목록에 없는 유형도 고를 수 있게 늘 6개를 둔다.
+  const patterns = rows.some(row => rowPatterns(row).some(Boolean)) ? alertTypes.map(type => type.name) : [];
   const labels = modelRiskLabels();
   const riskOptions = ['high', 'medium', 'low'].map(value => ({ value, label: labels[value] }));
   return [
@@ -336,7 +340,7 @@ export function visibleCaseRows(rows, query) {
     (!query.statuses.length || query.statuses.includes(row.status))
     && (!query.verdicts?.length || query.verdicts.includes(row.verdict))
     && (!query.risks?.length || query.risks.includes(modelRiskBand(row.score)))
-    && (!query.patterns?.length || query.patterns.includes(patternValue(row)))
+    && (!query.patterns?.length || rowPatterns(row).some(pattern => query.patterns.includes(pattern)))
     && (!query.elapsed?.length || query.elapsed.includes(elapsedValue(row.elapsed)))
     && (!query.candidates?.length || query.candidates.includes(candidateValue(row.candidateCount)))
     && (!query.sources?.length || query.sources.includes(row.seedOrigin))

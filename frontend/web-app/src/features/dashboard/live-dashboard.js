@@ -6,7 +6,7 @@ import { alertEvidenceCodes, caseLifecycleByDay, dashboardBusinessDate, dashboar
   personalWorkSnapshot } from './dashboard-investigation.js';
 
 // 서비스 모드 대시보드 숫자. 화면이 읽는 모양은 mocks/dashboard-fixtures.js의 dashboardFixtureResponse와 같다.
-// 업무 지표는 서버에서 받은 Alert·Episode로 계산한다. 전체 거래 수·의심 거래 수·유형별 수는 서버 집계를 읽고,
+// 업무 지표는 서버에서 받은 Alert·Episode로 계산한다. 전체 거래 수·의심 거래 수는 서버 집계를 읽고,
 // 내 담당이나 필터처럼 일부 사건만 볼 때는 그 사건의 근거 거래로 계산한다.
 const defaultDays = 8; // 샘플 화면의 기본 조회 폭과 같다.
 const bandNames = { high: '위험', medium: '주의', low: '낮음' };
@@ -100,21 +100,6 @@ export async function liveDashboardResponse(source, { mine, rows, population, ra
   const unfinished = owned.filter(row => row.open);
   const highRiskAlerts = unfinished.filter(row => row.kind === 'Alert' && modelRiskBand(row.score) === 'high');
   const overdueCases = unfinished.filter(row => isOverdueCaseAge(row.elapsed));
-  const patternCounts = new Map();
-  if (ledger) {
-    for (const { type, count } of ledger.types) patternCounts.set(type === 'NON_PATTERN' ? '미분류' : type, count);
-  } else {
-    const patternByTransaction = new Map();
-    for (const row of [...alertCases].sort((left, right) => left.code.localeCompare(right.code))) {
-      for (const transaction of row.related) {
-        if (!patternByTransaction.has(transaction.code)) patternByTransaction.set(transaction.code, row.pattern.replace(/ \d+%$/, ''));
-      }
-    }
-    for (const transaction of flagged) {
-      const pattern = patternByTransaction.get(transaction.code) ?? '미분류';
-      patternCounts.set(pattern, (patternCounts.get(pattern) ?? 0) + 1);
-    }
-  }
   const labels = modelRiskLabels();
   const dates = operationalDaily.map(day => day.date);
   const dailyCaseEvents = caseLifecycleByDay(dates, { created: cases, completed: completedPopulation });
@@ -145,7 +130,7 @@ export async function liveDashboardResponse(source, { mine, rows, population, ra
     urgent: highRiskAlerts.filter(row => isOverdueCaseAge(row.elapsed)).length,
     newAccounts: sum(operationalDaily, 'newAccounts'), newOwners: sum(operationalDaily, 'newOwners'),
     linked, unlinked, coverageScope: partial ? 'case-evidence' : 'institution',
-    patterns: [...patternCounts].map(([label, count]) => ({ label, count })),
+    // 유형은 거래가 아니라 Alert에 붙으므로 의심 거래 흐름을 유형으로 나누지 않는다(Alert 유형별 수는 patternAlerts).
     daily: dailyCaseEvents.Alert, dailyCaseEvents, operationalDaily,
     ...investigationDashboard(source.cases, cases, dates, {
       assignmentRows: completedPopulation, roster, businessAt: mine ? undefined : source.businessAt, todayDetection,

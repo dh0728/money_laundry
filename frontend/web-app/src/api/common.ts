@@ -1,4 +1,3 @@
-import { fixture } from '@/lib/apiMode'
 // API.md §0 공통 규칙: 목록 응답, 오류 응답(RFC 9457 ProblemDetail)
 
 export type Page<T> = {
@@ -43,12 +42,7 @@ let csrf: { headerName: string; token: string } | null = null
 
 export function clearCsrf() { csrf = null }
 
-export function rejectFixtureWrite() {
-  if (fixture) throw new ApiError({ type: 'about:blank', title: '합성 데이터 검수에서는 저장·인증 요청을 보내지 않습니다.', status: 403, code: 'FIXTURE_READ_ONLY' })
-}
-
 export async function refreshCsrf() {
-  rejectFixtureWrite()
   const response = await fetch('/api/auth/csrf', { credentials: 'include', headers: { Accept: 'application/json' } })
   if (!response.ok) throw await responseError(response)
   csrf = await response.json() as { headerName: string; token: string }
@@ -82,11 +76,6 @@ export async function getJson<T>(path: string, params?: Record<string, string | 
     if (value !== undefined) query.set(key, String(value))
   }
   const url = query.size ? `${path}?${query}` : path
-  if (fixture) {
-    const result = (await import('@/mocks/liveFixtureApi')).fixtureGet(url) as T
-    assertActive()
-    return result
-  }
   const response = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) })
   assertActive()
   if (!response.ok) {
@@ -105,7 +94,6 @@ type SendOptions = {
 }
 
 async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, options: SendOptions = {}): Promise<T> {
-  rejectFixtureWrite()
   const token = csrf ?? await refreshCsrf()
   const response = await fetch(path, {
     method,

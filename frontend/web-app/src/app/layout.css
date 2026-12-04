@@ -586,7 +586,7 @@ body:has(#sidebar[hidden]) #account-toggle { --glass-surface-face: var(--glass-c
   font-size: var(--account-label-size);
   white-space: nowrap;
 }
-.account-text [data-preview-user-role] { color: var(--muted-text, var(--muted-foreground)) }
+.account-text [data-preview-user-role] { color: var(--muted-text) }
 #profile-display-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -729,8 +729,8 @@ html:has(dialog:modal, #sidebar:not([hidden]), #inbox:not([hidden])) {
 #search-results li { border-bottom: var(--aml-stroke-divider) solid var(--glass-edge) }
 #search-results li[data-search-more] { border-bottom: 0 }
 .notification-cases-pages:not(:empty) { margin-block-start: var(--aml-space-8) }
-.notification-more-note { color: var(--muted-text, var(--muted-foreground)) }
-.search-more-note { margin: 0; padding: var(--aml-space-8); color: var(--muted-text, var(--muted-foreground)) }
+.notification-more-note { color: var(--muted-text) }
+.search-more-note { margin: 0; padding: var(--aml-space-8); color: var(--muted-text) }
 .list-item-enter { animation: list-item-enter var(--aml-duration-feedback-transition) ease-out }
 @keyframes list-item-enter {
   from { opacity: 0; translate: 0 var(--aml-space-4); scale: var(--list-item-entry-scale) }
@@ -747,7 +747,7 @@ html:has(dialog:modal, #sidebar:not([hidden]), #inbox:not([hidden])) {
   min-inline-size: 0;
   margin-inline-start: auto;
   overflow: hidden;
-  color: var(--muted-text, var(--muted-foreground));
+  color: var(--muted-text);
   white-space: nowrap;
   text-overflow: ellipsis;
 }

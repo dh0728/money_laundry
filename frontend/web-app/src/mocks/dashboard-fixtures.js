@@ -26,7 +26,7 @@ const isSuspiciousTransaction = row => row.score >= 55;
 const scores = [93, 28, 18, 86, 24, 39, 76, 17, 29, 95, 57, 82, 0, 34, 59, 98, 68, 94];
 const hours = [0, 1, 1, 2, 3, 3, 3, 4, 4, 5, 6, 7, 7, 7, 7, 8, 9, 9];
 const sampleReviewStates = ['처리 전', '처리 전', '처리 중', '처리 중', '처리 완료'];
-const extraPatterns = ['Fan-out 82%', 'Scatter-gather 76%', 'Cycle 74%', 'Gather-scatter 71%', 'Fan-in 86%', 'Bipartite 62%'];
+const extraPatterns = ['Fan-out 82%', 'Scatter-gather 76%', 'Cycle 74%', 'Gather-scatter 71%', 'Fan-in 86%', 'Random 62%'];
 export const complexSankeySampleCode = 'A-261111-000018';
 export const cyclicSankeySampleCode = 'A-261118-000003';
 const cyclicSankeyTransactionCodes = [
@@ -208,19 +208,6 @@ function dashboardMetrics(transactions, cases, range, history, completedPopulati
   const unfinished = mine.filter(row => row.open);
   const highRiskAlerts = unfinished.filter(row => row.kind === 'Alert' && modelRiskBand(row.score) === 'high');
   const overdueCases = unfinished.filter(row => isOverdueCaseAge(row.elapsed));
-  const patternByTransaction = new Map();
-  for (const row of [...alertCases].sort((left, right) => left.code.localeCompare(right.code))) {
-    for (const transaction of row.related) {
-      if (!patternByTransaction.has(transaction.code)) {
-        patternByTransaction.set(transaction.code, row.pattern.replace(/ \d+%$/, ''));
-      }
-    }
-  }
-  const patternCounts = new Map();
-  suspicious.forEach(transaction => {
-    const pattern = patternByTransaction.get(transaction.code) ?? '미분류';
-    patternCounts.set(pattern, (patternCounts.get(pattern) ?? 0) + 1);
-  });
   const labels = modelRiskLabels();
   const dailyCaseEvents = caseLifecycleByDay(operationalDaily.map(day => day.date), { created: cases, completed: completedPopulation });
   return {
@@ -238,7 +225,6 @@ function dashboardMetrics(transactions, cases, range, history, completedPopulati
     newAccounts: operationalDaily.reduce((total, row) => total + row.newAccounts, 0),
     newOwners: operationalDaily.reduce((total, row) => total + row.newOwners, 0),
     linked, unlinked: suspicious.length - linked,
-    patterns: [...patternCounts].map(([label, count]) => ({ label, count })),
     daily: dailyCaseEvents.Alert, dailyCaseEvents, operationalDaily,
     hourly: kpiHours.map((label, i) => ({
       label,
