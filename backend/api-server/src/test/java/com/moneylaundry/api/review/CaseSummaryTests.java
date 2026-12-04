@@ -59,29 +59,9 @@ class CaseSummaryTests {
   }
 
   @Test
-  void primaryTypeMultipliesSeedProbabilitiesInsteadOfCountingTopVotes() {
-    var summary =
-        CaseSummary.summarize(
-            List.of(
-                seed(1, "p_1", .5, "p_5", .4, "p_0", .1),
-                seed(2, "p_1", .5, "p_5", .4, "p_0", .1),
-                seed(3, "p_5", .9, "p_0", .1)));
-    assertThat(summary.get("primaryType")).isEqualTo("Cycle");
-    assertThat((double) summary.get("typeShare")).isEqualTo(1.0 / 3);
-  }
-
-  @Test
-  void nonPatternTopSeedsAndBipartiteStackProbabilitiesAreLeftOut() {
-    var summary =
-        CaseSummary.summarize(
-            List.of(
-                seed(1, "p_7", .9, "p_1", .06, "p_0", .04),
-                seed(2, "p_8", .9, "p_0", .06, "p_6", .04),
-                seed(3, "p_0", .9, "p_6", .1)));
-    assertThat(summary.get("primaryType")).isEqualTo("Fan-out");
-    assertThat((double) summary.get("typeShare")).isEqualTo(1.0 / 3);
-    assertThat(CaseSummary.summarize(List.of(seed(1, "p_0", .9, "p_6", .1))).get("primaryType"))
-        .isEqualTo("패턴 미특정");
+  void summaryHasNoTransactionTypeFields() {
+    var summary = CaseSummary.summarize(List.of(seed(1, "p_laundering", .9)));
+    assertThat(summary).doesNotContainKeys("primaryType", "typeShare", "typeDistribution");
   }
 
   /** 근거의 seeds[] 한 줄. rules 가 null 이면 룰이 고르지 않은 씨앗이다. */
@@ -150,18 +130,11 @@ class CaseSummaryTests {
     // 씨앗 보강은 모델 쪽으로 센다
     assertThat(summary.get("seedSources")).isEqualTo(Map.of("both", 2, "model", 2, "rule", 1));
     // 룰 씨앗이 생기기 전의 근거(출처를 붙이지 않은 씨앗)는 모델로 센다
-    assertThat(CaseSummary.summarize(List.of(seed(1, "p_0", .9), seed(2, "p_0", .9))))
+    assertThat(
+            CaseSummary.summarize(
+                List.of(seed(1, "p_laundering", .9), seed(2, "p_laundering", .9))))
         .containsEntry("seedSources", Map.of("both", 0, "model", 2, "rule", 0));
     assertThat(CaseSummary.summarize(List.of()))
         .containsEntry("seedSources", Map.of("both", 0, "model", 0, "rule", 0));
-  }
-
-  @Test
-  void exactlyEqualProductsAreMixed() {
-    var summary =
-        CaseSummary.summarize(
-            List.of(seed(1, "p_1", .6, "p_2", .4), seed(2, "p_2", .6, "p_1", .4)));
-    assertThat(summary.get("primaryType")).isEqualTo("혼합");
-    assertThat((double) summary.get("typeShare")).isZero();
   }
 }

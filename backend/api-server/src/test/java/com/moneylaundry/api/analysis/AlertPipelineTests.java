@@ -25,6 +25,20 @@ class AlertPipelineTests {
   long job;
   UUID run;
 
+  /** analysis_entry with the demo model as the inference server (both model kinds). */
+  static final String DEMO_PEER = "worker/tests/demo_peer_entry.py";
+
+  /** Runs the job's remaining stages; an Alert type request is checked on the next scan. */
+  void finish(AnalysisRunner runner, long id) {
+    for (int i = 0; i < 4 && !"COMPLETED".equals(service.job(id).status()); i++) {
+      jdbc.update(
+          "update analysis.jobs set retry_at=now()-interval '1 second' where job_id=? and status='RETRY_WAIT'",
+          id);
+      runner.scan();
+    }
+    assertThat(service.job(id).status()).isEqualTo("COMPLETED");
+  }
+
   PythonAnalysisExecutor executor(String script) {
     return AnalysisWorkerTestDatabase.configure(
         new PythonAnalysisExecutor(
@@ -111,9 +125,7 @@ class AlertPipelineTests {
 
   void score(long txId, UUID scoreRun) {
     jdbc.update(
-        "insert into analysis.scores(type_class,tx_id,p_laundering,p_0,p_1,p_2,p_3,p_4,p_5,p_6,p_7,p_8,run_id) values(0,?,.9,1,0,0,0,0,0,0,0,0,?)",
-        txId,
-        scoreRun);
+        "insert into analysis.scores(tx_id,p_laundering,run_id) values(?,.9,?)", txId, scoreRun);
   }
 
   /** Makes a frozen transaction of the prepared run a scored seed. */
@@ -160,9 +172,8 @@ class AlertPipelineTests {
   }
 
   long firstAlert() {
-    try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
-      runner.scan();
-      assertThat(service.job(job).status()).isEqualTo("COMPLETED");
+    try (var runner = new AnalysisRunner(service, executor(DEMO_PEER), runs)) {
+      finish(runner, job);
     }
     return jdbc.queryForObject(
         "select alert_id from review.alert_versions where run_id=?", Long.class, run);
@@ -284,7 +295,7 @@ class AlertPipelineTests {
         jdbc.queryForObject(
             "insert into analysis.jobs(analysis_date,business_at,status,current_stage,threshold_value,analysis_cutoff_at) values(date '2100-01-01'+nextval('core.work_id')::int,now(),'QUEUED','FREEZE_INPUT',.7,'2022-09-04 09:00+09') returning job_id",
             Long.class);
-    try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
+    try (var runner = new AnalysisRunner(service, executor(DEMO_PEER), runs)) {
       runner.scan();
       assertThat(service.job(follow).stage()).isEqualTo(AnalysisStage.ALERTS);
       assertThat(service.job(follow).status()).isEqualTo("QUEUED");
@@ -302,8 +313,7 @@ class AlertPipelineTests {
                   followRun,
                   context))
           .isEqualTo(1);
-      runner.scan();
-      assertThat(service.job(follow).status()).isEqualTo("COMPLETED");
+      finish(runner, follow);
       assertThat(
               jdbc.queryForObject(
                   "select count(*) from analysis.model_tasks where run_id=?",
@@ -420,9 +430,8 @@ class AlertPipelineTests {
     jdbc.update("delete from analysis.input_ledger where tx_id=?", returnSeed);
     jdbc.update("delete from analysis.target_ownership where tx_id=?", returnSeed);
     jdbc.update("delete from ledger.transactions where tx_id=?", returnSeed);
-    try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
-      runner.scan();
-      assertThat(service.job(job).status()).isEqualTo("COMPLETED");
+    try (var runner = new AnalysisRunner(service, executor(DEMO_PEER), runs)) {
+      finish(runner, job);
     }
     assertThat(jdbc.queryForObject("select count(*) from review.alert_versions", Integer.class))
         .isZero();
@@ -441,7 +450,7 @@ class AlertPipelineTests {
         jdbc.queryForObject(
             "insert into analysis.jobs(analysis_date,business_at,status,current_stage,threshold_value,analysis_cutoff_at) values(date '2100-01-01'+nextval('core.work_id')::int,now(),'QUEUED','FREEZE_INPUT',.99,'2022-09-04 09:00+09') returning job_id",
             Long.class);
-    try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
+    try (var runner = new AnalysisRunner(service, executor(DEMO_PEER), runs)) {
       runner.scan();
       assertThat(service.job(follow).stage()).isEqualTo(AnalysisStage.ALERTS);
       UUID next = runs.current(follow);
@@ -457,12 +466,12 @@ class AlertPipelineTests {
                   Integer.class,
                   next))
           .isZero();
-      runner.scan();
-      assertThat(service.job(follow).status()).isEqualTo("COMPLETED");
+      finish(runner, follow);
+      // No new target: the binary model is skipped, and only the new Alert version is typed.
       assertThat(
-              jdbc.queryForObject(
-                  "select count(*) from analysis.model_tasks where run_id=?", Integer.class, next))
-          .isZero();
+              jdbc.queryForList(
+                  "select model_kind from analysis.model_tasks where run_id=?", String.class, next))
+          .containsExactly("ALERT_TYPE");
       long alert =
           jdbc.queryForObject(
               "select alert_id from review.alert_versions where run_id=?", Long.class, next);
@@ -495,7 +504,25 @@ class AlertPipelineTests {
         nextJob, AnalysisStage.ALERTS, token, List.of(), Map.of(), next);
   }
 
+  /**
+   * Alert 유형 판정(ALERT_TYPES) 대역: 핵심 거래가 있는 계획마다 고정 유형을 붙이고 단계를 넘긴다. 유형 판정 자체는 워커
+   * 테스트(test_frozen_input_postgres)가 검증한다.
+   */
+  void judgeTypes(AnalysisStageExecutor.Context context) {
+    jdbc.update(
+        "update analysis.jobs set current_stage='ALERT_TYPES' where job_id=?", context.jobId());
+    jdbc.update(
+        """
+        update analysis.alert_plans set type_code='CYCLE',type_probability=.5,type_model_version='test',
+          type_probabilities='{"FAN_OUT":0.1,"FAN_IN":0.1,"CYCLE":0.5,"SCATTER_GATHER":0.1,"GATHER_SCATTER":0.1,"RANDOM":0.1}'
+        where run_id=? and jsonb_path_exists(payload::jsonb,
+          '$.evidence.transactions[*] ? (@.role == "SEED" || @.role == "CONNECTION")')
+        """,
+        context.runId());
+  }
+
   void publish(AnalysisStageExecutor.Context context, String artifact) {
+    judgeTypes(context);
     service.tx.executeWithoutResult(
         s -> {
           AnalysisRunService.ingestLock(jdbc);
@@ -530,9 +557,8 @@ class AlertPipelineTests {
       runs.snapshot(run, spoke, "TARGET");
       score(spoke, run);
     }
-    try (var runner = new AnalysisRunner(service, executor("worker/analysis_entry.py"), runs)) {
-      runner.scan();
-      assertThat(service.job(job).status()).isEqualTo("COMPLETED");
+    try (var runner = new AnalysisRunner(service, executor(DEMO_PEER), runs)) {
+      finish(runner, job);
     }
     var ids = jdbc.queryForList("select alert_id from review.alerts order by alert_id", Long.class);
     assertThat(ids).hasSizeGreaterThan(1);
@@ -597,6 +623,7 @@ class AlertPipelineTests {
     String artifact = executor("worker/analysis_entry.py").prepare(context).artifact();
     var assignments =
         jdbc.queryForList("select user_id,last_assigned_at from core.users order by user_id");
+    judgeTypes(context);
     assertThatThrownBy(
             () ->
                 service.tx.executeWithoutResult(
@@ -605,7 +632,8 @@ class AlertPipelineTests {
                           .publish(run, token, artifact);
                       throw new IllegalStateException("injected before run completion");
                     }))
-        .isInstanceOf(IllegalStateException.class);
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("injected before run completion");
     assertThat(jdbc.queryForObject("select count(*) from review.alerts", Integer.class)).isZero();
     assertThat(jdbc.queryForObject("select count(*) from review.events", Integer.class)).isZero();
     assertThat(

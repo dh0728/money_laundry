@@ -36,10 +36,6 @@ public class DashboardProjection {
         where c.tx_id=t.tx_id and j.status='COMPLETED' and ar.status='COMPLETED'
         offset 0
       ) s on true
-      left join lateral (
-        select s.type_class::bigint as type_class
-        where s.job_id is not null
-      ) w on true
       where true
       """;
 
@@ -198,10 +194,10 @@ public class DashboardProjection {
             + (all ? "" : " where business_date in (" + dates + ")"),
         args);
     jdbc.update(
-        "insert into ops.dashboard_model_counts select t.business_date,(s.detected_at at time zone 'Asia/Seoul')::date,s.p_laundering>=s.threshold_value,w.type_class,count(*) "
+        "insert into ops.dashboard_model_counts select t.business_date,(s.detected_at at time zone 'Asia/Seoul')::date,s.p_laundering>=s.threshold_value,count(*) "
             + SCORE_BASE
             + (all ? "" : " and t.business_date in (" + dates + ")")
-            + " group by 1,2,3,4",
+            + " group by 1,2,3",
         args);
     // 새 화면 지표도 같은 날짜 단위로 다시 만든다.
     for (String table :
@@ -255,9 +251,9 @@ public class DashboardProjection {
   }
 
   private static final String CASE_FIELDS =
-      "kind,assignee_id,status,created_at,assigned_at,closed_at,closed_by,first_review,linked,episode_status";
+      "kind,assignee_id,status,created_at,assigned_at,closed_at,closed_by,first_review,linked,episode_status,type_code";
   private static final String CASE_KEY =
-      "jsonb_build_array(kind,assignee_id,status,extract(epoch from created_at),extract(epoch from assigned_at),extract(epoch from closed_at),closed_by,extract(epoch from first_review),linked,episode_status)";
+      "jsonb_build_array(kind,assignee_id,status,extract(epoch from created_at),extract(epoch from assigned_at),extract(epoch from closed_at),closed_by,extract(epoch from first_review),linked,episode_status,type_code)";
 
   private void cases() {
     boolean all =
@@ -273,7 +269,8 @@ public class DashboardProjection {
         """
       create temporary table dashboard_next_cases on commit drop as
       select c.case_id,c.kind,c.alert_id,c.assignee_id,u.name as assignee,c.status,c.created_at,c.assigned_at,
-        c.closed_at,c.closed_by,r.first_review,(ea.alert_id is not null) as linked,ep.status as episode_status,c.risk_score as risk
+        c.closed_at,c.closed_by,r.first_review,(ea.alert_id is not null) as linked,ep.status as episode_status,c.risk_score as risk,
+        c.type_code
       from %s c join core.users u on u.user_id=c.assignee_id
       left join review.episode_alerts ea on ea.alert_id=c.alert_id and c.kind='ALERT'
       left join review.episodes ep on ep.episode_id=ea.episode_id

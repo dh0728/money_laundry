@@ -112,7 +112,7 @@ CREATE TABLE analysis.jobs (
  analysis_date DATE NOT NULL UNIQUE, analysis_cutoff_at TIMESTAMPTZ NOT NULL,
  business_at TIMESTAMPTZ NOT NULL, threshold_value DOUBLE PRECISION NOT NULL CHECK(threshold_value>0 AND threshold_value<=1),
  status TEXT NOT NULL CHECK(status IN ('SCHEDULED','QUEUED','RUNNING','RETRY_WAIT','FAILED','COMPLETED')),
- current_stage TEXT NOT NULL CHECK(current_stage IN ('WAIT_INGEST','FREEZE_INPUT','FEATURES','INFERENCE','SCORES','ALERTS','COMPLETE')),
+ current_stage TEXT NOT NULL CHECK(current_stage IN ('WAIT_INGEST','FREEZE_INPUT','FEATURES','INFERENCE','SCORES','ALERTS','ALERT_TYPES','COMPLETE')),
  current_run_id UUID, execution_id UUID, execution_owner UUID,
  attempt_count INTEGER NOT NULL DEFAULT 0, stage_attempt_count INTEGER NOT NULL DEFAULT 0,
  consecutive_failures INTEGER NOT NULL DEFAULT 0, retry_at TIMESTAMPTZ,
@@ -203,13 +203,13 @@ CREATE TABLE analysis.source_manifest (
 );
 CREATE TABLE analysis.model_requests (
  request_id UUID NOT NULL, execution_round INTEGER NOT NULL CHECK(execution_round>0),
- run_id UUID NOT NULL REFERENCES analysis.runs, model_kind TEXT NOT NULL CHECK(model_kind IN ('BINARY','TYPE')),
+ run_id UUID NOT NULL REFERENCES analysis.runs, model_kind TEXT NOT NULL CHECK(model_kind IN ('BINARY','ALERT_TYPE')),
  status TEXT NOT NULL CHECK(status IN ('REGISTERED','PUBLISHED','STOPPED','ALREADY_FINISHED','BLOCKED')),
  PRIMARY KEY(request_id,execution_round), UNIQUE(request_id,execution_round,run_id,model_kind)
 );
 CREATE INDEX model_requests_run ON analysis.model_requests(run_id);
 CREATE TABLE analysis.model_tasks (
- run_id UUID NOT NULL REFERENCES analysis.runs, model_kind TEXT NOT NULL CHECK(model_kind IN ('BINARY','TYPE')),
+ run_id UUID NOT NULL REFERENCES analysis.runs, model_kind TEXT NOT NULL CHECK(model_kind IN ('BINARY','ALERT_TYPE')),
  phase TEXT NOT NULL CHECK(phase IN ('PREPARE','PUBLISH','WAIT_REMOTE','COLLECT','DONE')),
  status TEXT NOT NULL CHECK(status IN ('READY','ACTIVE','WAITING','RETRY_WAIT','SUCCEEDED','FAILED','CANCELLED')),
  binding JSONB NOT NULL CHECK(jsonb_typeof(binding)='object'), request_id UUID,
@@ -230,26 +230,14 @@ CREATE TABLE analysis.model_tasks (
 CREATE INDEX model_tasks_due ON analysis.model_tasks(status,retry_at,next_poll_at) WHERE status IN ('READY','WAITING','RETRY_WAIT');
 CREATE TABLE analysis.features (
  run_id UUID NOT NULL, tx_id BIGINT NOT NULL,
- model_kind TEXT NOT NULL CHECK(model_kind IN ('BINARY','TYPE')),
+ model_kind TEXT NOT NULL CHECK(model_kind='BINARY'),
  feature_version TEXT NOT NULL, features JSONB NOT NULL,
  PRIMARY KEY(run_id,tx_id,model_kind), FOREIGN KEY(run_id,tx_id) REFERENCES analysis.input_transactions
 );
 CREATE TABLE analysis.scores (
  run_id UUID NOT NULL, tx_id BIGINT NOT NULL,
  p_laundering DOUBLE PRECISION NOT NULL CHECK(p_laundering>=0 AND p_laundering<=1),
- p_0 DOUBLE PRECISION CHECK(p_0>=0 AND p_0<=1),
- p_1 DOUBLE PRECISION CHECK(p_1>=0 AND p_1<=1),
- p_2 DOUBLE PRECISION CHECK(p_2>=0 AND p_2<=1),
- p_3 DOUBLE PRECISION CHECK(p_3>=0 AND p_3<=1),
- p_4 DOUBLE PRECISION CHECK(p_4>=0 AND p_4<=1),
- p_5 DOUBLE PRECISION CHECK(p_5>=0 AND p_5<=1),
- p_6 DOUBLE PRECISION CHECK(p_6>=0 AND p_6<=1),
- p_7 DOUBLE PRECISION CHECK(p_7>=0 AND p_7<=1),
- p_8 DOUBLE PRECISION CHECK(p_8>=0 AND p_8<=1),
  score_pct DOUBLE PRECISION CHECK(score_pct>=0 AND score_pct<=100),
- -- Type columns only for suspicious TARGETs (the type model judges only those); empty otherwise.
- type_class SMALLINT CHECK(type_class BETWEEN 0 AND 8),
- CHECK((type_class IS NULL) = (p_0 IS NULL)),
  PRIMARY KEY(run_id,tx_id), FOREIGN KEY(run_id,tx_id) REFERENCES analysis.input_transactions
 );
 CREATE TABLE analysis.current_scores (
@@ -282,10 +270,23 @@ CREATE TABLE review.alerts (
  revision BIGINT NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL,
  assigned_at TIMESTAMPTZ NOT NULL, closed_at TIMESTAMPTZ, closed_by BIGINT REFERENCES core.users,
  CHECK((status='CLOSED')=(closed_at IS NOT NULL)),
- CHECK((status='CLOSED')=(outcome IS NOT NULL))
+ CHECK((status='CLOSED')=(outcome IS NOT NULL)),
+ -- Alert 유형 모델 결과: 가장 높은 유형, 그 확률, 6유형 확률 전체 {유형: 확률}, 모델 버전.
+ type_code TEXT CHECK(type_code IN ('FAN_OUT','FAN_IN','CYCLE','SCATTER_GATHER','GATHER_SCATTER','RANDOM')),
+ type_probability DOUBLE PRECISION CHECK(type_probability>=0 AND type_probability<=1),
+ type_probabilities JSONB CHECK(type_probabilities IS NULL OR jsonb_typeof(type_probabilities)='object'),
+ type_model_version TEXT,
+ CHECK((type_code IS NULL)=(type_probability IS NULL) AND (type_code IS NULL)=(type_probabilities IS NULL)
+   AND (type_code IS NULL)=(type_model_version IS NULL)),
+ -- 현재 유형은 공개된 버전의 유형이고, 직원이 거래를 빼거나 옮기면 지금 구성으로 다시 판정한다.
+ -- JUDGED 판정 끝, PENDING 재판정 대기, RUNNING 재판정 중, FAILED 재판정 실패(앞의 유형을 그대로 둔다).
+ -- type_request 는 재판정 요청마다 1씩 오르고, 판정 결과는 시작할 때의 번호가 그대로일 때만 저장한다.
+ type_status TEXT NOT NULL DEFAULT 'JUDGED' CHECK(type_status IN ('JUDGED','PENDING','RUNNING','FAILED')),
+ type_request BIGINT NOT NULL DEFAULT 0 CHECK(type_request>=0), type_status_at TIMESTAMPTZ
 );
 CREATE INDEX alerts_queue ON review.alerts(status,assignee_id,created_at) WHERE merged_into_alert_id IS NULL;
 CREATE INDEX alerts_risk ON review.alerts(status,risk_score DESC,alert_id DESC) WHERE merged_into_alert_id IS NULL;
+CREATE INDEX alerts_type_due ON review.alerts(type_status_at) WHERE type_status IN ('PENDING','RUNNING');
 CREATE TABLE review.episodes (
  episode_id BIGINT PRIMARY KEY DEFAULT nextval('review.case_id'),
  assignee_id BIGINT NOT NULL REFERENCES core.users,
@@ -303,6 +304,13 @@ CREATE TABLE review.alert_versions (
  alert_id BIGINT NOT NULL REFERENCES review.alerts, version INTEGER NOT NULL CHECK(version>0),
  run_id UUID NOT NULL REFERENCES analysis.runs, fingerprint CHAR(64) NOT NULL,
  evidence JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), published_at TIMESTAMPTZ,
+ -- Alert 유형 모델 결과: 가장 높은 유형, 그 확률, 6유형 확률 전체 {유형: 확률}, 모델 버전.
+ type_code TEXT CHECK(type_code IN ('FAN_OUT','FAN_IN','CYCLE','SCATTER_GATHER','GATHER_SCATTER','RANDOM')),
+ type_probability DOUBLE PRECISION CHECK(type_probability>=0 AND type_probability<=1),
+ type_probabilities JSONB CHECK(type_probabilities IS NULL OR jsonb_typeof(type_probabilities)='object'),
+ type_model_version TEXT,
+ CHECK((type_code IS NULL)=(type_probability IS NULL) AND (type_code IS NULL)=(type_probabilities IS NULL)
+   AND (type_code IS NULL)=(type_model_version IS NULL)),
  PRIMARY KEY(alert_id,version), UNIQUE(alert_id,run_id)
 );
 ALTER TABLE review.alerts ADD CONSTRAINT alerts_published_version
@@ -312,7 +320,15 @@ CREATE TABLE analysis.alert_plans (
  execution_id UUID NOT NULL, build_generation INTEGER NOT NULL CHECK(build_generation>0),
  plan_digest CHAR(64) NOT NULL, action TEXT NOT NULL
  CHECK(action IN ('NEW','UPDATE','MERGE','PROPOSE','FOLLOWUP','NOOP')),
- payload TEXT NOT NULL, PRIMARY KEY(run_id,plan_key)
+ payload TEXT NOT NULL,
+ -- Alert 유형 모델 결과: 가장 높은 유형, 그 확률, 6유형 확률 전체 {유형: 확률}, 모델 버전.
+ type_code TEXT CHECK(type_code IN ('FAN_OUT','FAN_IN','CYCLE','SCATTER_GATHER','GATHER_SCATTER','RANDOM')),
+ type_probability DOUBLE PRECISION CHECK(type_probability>=0 AND type_probability<=1),
+ type_probabilities JSONB CHECK(type_probabilities IS NULL OR jsonb_typeof(type_probabilities)='object'),
+ type_model_version TEXT,
+ CHECK((type_code IS NULL)=(type_probability IS NULL) AND (type_code IS NULL)=(type_probabilities IS NULL)
+   AND (type_code IS NULL)=(type_model_version IS NULL)),
+ PRIMARY KEY(run_id,plan_key)
 );
 CREATE TABLE review.alert_transactions (
  alert_id BIGINT NOT NULL, version INTEGER NOT NULL, tx_id BIGINT NOT NULL REFERENCES ledger.transactions,
@@ -353,8 +369,7 @@ CREATE VIEW analysis.run_inputs AS
 -- frozen score does not build each document.
 CREATE VIEW analysis.run_scores AS
  SELECT r.run_id,l.tx_id,l.score_run_id,jsonb_build_object(
-   'p_laundering',s.p_laundering,'p_0',s.p_0,'p_1',s.p_1,'p_2',s.p_2,'p_3',s.p_3,'p_4',s.p_4,
-   'p_5',s.p_5,'p_6',s.p_6,'p_7',s.p_7,'p_8',s.p_8,'score_pct',s.score_pct,'type_class',s.type_class) AS scores,
+   'p_laundering',s.p_laundering,'score_pct',s.score_pct) AS scores,
    to_jsonb(s.p_laundering) AS p_laundering
  FROM analysis.runs r
  JOIN analysis.score_ledger l ON l.valid_from_seq <= r.input_seq AND (l.valid_to_seq IS NULL OR l.valid_to_seq > r.input_seq)
@@ -530,10 +545,12 @@ CREATE VIEW ops.work_items AS
 -- Read projections do not own or duplicate investigation state.
 CREATE VIEW review.cases AS
  SELECT alert_id AS case_id,'ALERT'::text AS kind,alert_id,assignee_id,status,outcome,
- revision,created_at,assigned_at,closed_at,closed_by,published_version,review_started_at,merged_into_alert_id,summary,summary_revision,summary_scope_digest,risk_score,read_at,due_on FROM review.alerts
+ revision,created_at,assigned_at,closed_at,closed_by,published_version,review_started_at,merged_into_alert_id,summary,summary_revision,summary_scope_digest,risk_score,read_at,due_on,
+ type_code,type_probability,type_probabilities,type_status FROM review.alerts
  UNION ALL
  SELECT episode_id,'EPISODE',NULL::bigint,assignee_id,status,outcome,
- revision,created_at,assigned_at,closed_at,closed_by,NULL::integer,NULL::timestamptz,NULL::bigint,summary,summary_revision,summary_scope_digest,risk_score,NULL::timestamptz,due_on FROM review.episodes;
+ revision,created_at,assigned_at,closed_at,closed_by,NULL::integer,NULL::timestamptz,NULL::bigint,summary,summary_revision,summary_scope_digest,risk_score,NULL::timestamptz,due_on,
+ NULL::text,NULL::double precision,NULL::jsonb,NULL::text FROM review.episodes;
 CREATE VIEW review.event_history AS
  SELECT e.*,coalesce(alert_id,episode_id) AS case_id FROM review.events e;
 CREATE VIEW review.latest_versions AS
@@ -669,7 +686,6 @@ create table ops.dashboard_model_counts (
   business_date date not null,
   detected_day date,
   suspicious boolean,
-  type_class bigint,
   n bigint not null check(n>0)
 );
 create index dashboard_model_business_idx on ops.dashboard_model_counts(business_date);
@@ -679,7 +695,7 @@ create table ops.dashboard_case_items (
   assignee_id bigint not null, assignee text not null, status text not null,
   created_at timestamptz not null, assigned_at timestamptz not null,
   closed_at timestamptz, closed_by bigint, first_review timestamptz,
-  linked boolean not null, episode_status text, risk double precision
+  linked boolean not null, episode_status text, risk double precision, type_code text
 );
 create index dashboard_case_priority_idx on ops.dashboard_case_items
   (assignee_id,risk desc,created_at,case_id) where status='OPEN';
@@ -690,7 +706,7 @@ create table ops.dashboard_case_counts (
   kind text not null, assignee_id bigint not null, status text not null,
   created_at timestamptz not null, assigned_at timestamptz not null,
   closed_at timestamptz, closed_by bigint, first_review timestamptz,
-  linked boolean not null, episode_status text,
+  linked boolean not null, episode_status text, type_code text,
   n bigint not null check(n>=0)
 );
 create index dashboard_case_assignee_idx on ops.dashboard_case_counts(assignee_id);
@@ -788,15 +804,15 @@ language plpgsql security definer set search_path=pg_catalog as $$
 begin
   if TG_OP='INSERT' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as (select tx_id,run_id,p_laundering,type_class from new_rows)
+      with changed as (select tx_id,run_id,p_laundering from new_rows)
       select 'MODEL',bucket from (select distinct t.business_date::text from changed x join ledger.transactions t on t.tx_id=x.tx_id join analysis.current_scores c on c.tx_id=x.tx_id and c.run_id=x.run_id) dates(bucket) on conflict do nothing;
   elsif TG_OP='DELETE' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as (select tx_id,run_id,p_laundering,type_class from old_rows)
+      with changed as (select tx_id,run_id,p_laundering from old_rows)
       select 'MODEL',bucket from (select distinct t.business_date::text from changed x join ledger.transactions t on t.tx_id=x.tx_id join analysis.current_scores c on c.tx_id=x.tx_id and c.run_id=x.run_id) dates(bucket) on conflict do nothing;
   elsif TG_OP='UPDATE' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as ((select tx_id,run_id,p_laundering,type_class from new_rows except select tx_id,run_id,p_laundering,type_class from old_rows) union (select tx_id,run_id,p_laundering,type_class from old_rows except select tx_id,run_id,p_laundering,type_class from new_rows))
+      with changed as ((select tx_id,run_id,p_laundering from new_rows except select tx_id,run_id,p_laundering from old_rows) union (select tx_id,run_id,p_laundering from old_rows except select tx_id,run_id,p_laundering from new_rows))
       select 'MODEL',bucket from (select distinct t.business_date::text from changed x join ledger.transactions t on t.tx_id=x.tx_id join analysis.current_scores c on c.tx_id=x.tx_id and c.run_id=x.run_id) dates(bucket) on conflict do nothing;
   end if;
   return null;
@@ -872,15 +888,15 @@ language plpgsql security definer set search_path=pg_catalog as $$
 begin
   if TG_OP='INSERT' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from new_rows)
+      with changed as (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from new_rows)
       select 'CASES',bucket from (select distinct alert_id::text from changed) affected(bucket) on conflict do nothing;
   elsif TG_OP='DELETE' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from old_rows)
+      with changed as (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from old_rows)
       select 'CASES',bucket from (select distinct alert_id::text from changed) affected(bucket) on conflict do nothing;
   elsif TG_OP='UPDATE' then
     insert into ops.dashboard_dirty(component,bucket)
-      with changed as ((select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from new_rows except select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from old_rows) union (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from old_rows except select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score from new_rows))
+      with changed as ((select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from new_rows except select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from old_rows) union (select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from old_rows except select alert_id,assignee_id,published_version,merged_into_alert_id,status,created_at,assigned_at,closed_at,closed_by,risk_score,type_code from new_rows))
       select 'CASES',bucket from (select distinct alert_id::text from changed) affected(bucket) on conflict do nothing;
   end if;
   return null;

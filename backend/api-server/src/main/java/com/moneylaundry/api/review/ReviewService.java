@@ -117,7 +117,8 @@ public class ReviewService {
             """
             select md5(concat_ws('|',
               (select string_agg(concat_ws(',',alert_id,status,outcome,assignee_id,revision,published_version,
-                 merged_into_alert_id,read_at,review_started_at,closed_at,due_on,summary_revision),';' order by alert_id)
+                 merged_into_alert_id,read_at,review_started_at,closed_at,due_on,summary_revision,
+                 type_code,type_status,type_request),';' order by alert_id)
                from review.alerts),
               (select string_agg(concat_ws(',',episode_id,status,outcome,assignee_id,revision,closed_at,due_on,
                  summary_revision),';' order by episode_id) from review.episodes),
@@ -162,6 +163,7 @@ public class ReviewService {
     var judged = judgments(ids);
     var edits = edits(ids);
     var links = links(ids);
+    var episodeTypes = AlertTypeView.forEpisodes(jdbc, ids);
     // 빠진 거래도 편집 이력에 코드로 보여야 하므로 거래 정보에 포함한다.
     for (var list : edits.values())
       for (var edit : list) for (Object tx : (List<?>) edit.get("txIds")) txIds.add(number(tx));
@@ -170,7 +172,7 @@ public class ReviewService {
         jdbc.queryForList(
             "select "
                 + ReviewCaseSql.LIST_COLUMNS
-                + ",c.read_at,(c.summary->>'typeShare')::double precision as type_share,u.name as assignee_name,u.username as assignee_username,c.due_on,(select ea.episode_id from review.episode_alerts ea where ea.alert_id=c.alert_id) as linked_episode_id from "
+                + ",c.read_at,u.name as assignee_name,u.username as assignee_username,c.due_on,(select ea.episode_id from review.episode_alerts ea where ea.alert_id=c.alert_id) as linked_episode_id from "
                 + ReviewCaseSql.PUBLISHED
                 + " c join core.users u on u.user_id=c.assignee_id"
                 + (some ? " where c.case_id=any(?)" : "")
@@ -198,14 +200,15 @@ public class ReviewService {
         item.put("readAt", instant(row.get("read_at")));
         item.put("reviewStartedAt", instant(row.get("review_started_at")));
         item.put("episodeId", row.get("linked_episode_id"));
+        item.put("alertType", AlertTypeView.of(row));
       } else {
         item.put("linkedAlertIds", linked.getOrDefault(id, List.of()));
+        item.put("alertTypes", episodeTypes.getOrDefault(id, List.of()));
         item.put("links", links.getOrDefault(id, List.of()));
       }
       var summary = object(row.get("summary"));
-      for (String key : List.of("pendingCount", "sourceAlertIds", "primaryTypes"))
+      for (String key : List.of("pendingCount", "sourceAlertIds"))
         item.put(key, summary.remove(key));
-      summary.put("typeShare", row.get("type_share"));
       item.put("summary", summary);
       item.put("members", members.getOrDefault(id, List.of()));
       item.put("judgment", judged.get(id));
@@ -572,6 +575,13 @@ public class ReviewService {
           snapshot.put("targetAlertId", in.targetAlertId());
           event(false, id, user, in.targetAlertId() == null ? "EXCLUDE" : "MOVE", reason, snapshot);
           for (long alert : locked.keySet()) touch(false, alert);
+          // 구성이 바뀐 Alert(빼면 1건, 옮기면 2건)는 유형을 다시 판정한다. 판정이 끝날 때까지 앞의 유형을 보인다.
+          for (long alert : locked.keySet())
+            jdbc.update(
+                "update review.alerts set type_status='PENDING',type_request=type_request+1,type_status_at=? where alert_id=?",
+                at,
+                alert);
+          events.publishEvent(new AlertTypeRejudge.Requested(List.copyOf(locked.keySet())));
           return Map.of("caseId", id, "txIds", in.txIds());
         });
   }

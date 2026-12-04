@@ -57,10 +57,8 @@ public final class CaseSummaryStore {
                 c.get("published_version"));
     var members = new ArrayList<Map<String, Object>>();
     var sources = new TreeSet<Long>();
-    var sourceTypes = new TreeSet<String>();
     long previousAlert = -1, previousVersion = -1;
     Map<Long, Map<String, Object>> transactions = Map.of();
-    String sourceType = "패턴 미특정";
     for (var row : scope) {
       long alert = number(row.get("alert_id")), version = number(row.get("evidence_version"));
       if (alert != previousAlert || version != previousVersion) {
@@ -73,21 +71,7 @@ public final class CaseSummaryStore {
         CaseSummary.annotateSuspicion(
             evidence, ((Number) stored.get("threshold_value")).doubleValue());
         transactions = new HashMap<>();
-        var originalMembers = new ArrayList<Map<String, Object>>();
-        for (var t : rows(evidence.get("transactions"))) {
-          transactions.put(number(t.get("txId")), t);
-          originalMembers.add(
-              Map.of(
-                  "txId",
-                  t.get("txId"),
-                  "transaction",
-                  t,
-                  "reviewRole",
-                  "CONTEXT".equals(t.get("role")) ? "CONTEXT" : "SUBJECT",
-                  "state",
-                  "PENDING"));
-        }
-        sourceType = CaseSummary.summarize(originalMembers).get("primaryType").toString();
+        for (var t : rows(evidence.get("transactions"))) transactions.put(number(t.get("txId")), t);
         previousAlert = alert;
         previousVersion = version;
       }
@@ -100,10 +84,7 @@ public final class CaseSummaryStore {
       member.put("state", row.get("state"));
       member.put("decision", row.get("decision"));
       members.add(member);
-      if (!Set.of("EXCLUDED", "TRANSFERRED").contains(row.get("state"))) {
-        sources.add(alert);
-        sourceTypes.add(sourceType);
-      }
+      if (!Set.of("EXCLUDED", "TRANSFERRED").contains(row.get("state"))) sources.add(alert);
     }
     if (episode) {
       sources.clear();
@@ -126,7 +107,6 @@ public final class CaseSummaryStore {
             .distinct()
             .count());
     summary.put("sourceAlertIds", sources);
-    summary.put("primaryTypes", sourceTypes);
     summary.put(
         "hasScoredSeed",
         members.stream()

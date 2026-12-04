@@ -37,11 +37,6 @@ public class LedgerQueryService {
     ) s on s.tx_id=t.tx_id
     """;
 
-  private static final String TYPE =
-      """
-    left join lateral (select s.type_class::bigint as type_class) w on true
-    """;
-
   private static final String PAGE_SCORE =
       """
       left join lateral (
@@ -54,7 +49,7 @@ public class LedgerQueryService {
       ) s on true
       """;
 
-  public static final String BASE = ACCOUNTS + SCORE + TYPE + " where true";
+  public static final String BASE = ACCOUNTS + SCORE + " where true";
 
   /** 소유주 유형 조건(ownerTypes)이 받는 값. 이 네 가지가 아닌 값과 NULL은 OTHER로 묶는다. */
   static final List<String> OWNER_TYPES =
@@ -115,7 +110,6 @@ public class LedgerQueryService {
     }
     var args = new ArrayList<Object>();
     // Candidate selection needs scores only when judgement is actually filtered.
-    // Type probabilities and presentation names belong to the returned page.
     boolean needsScores = filter.judgement() != null && !filter.judgement().isEmpty();
     boolean needsIdentity = filter.query() != null && !filter.query().isBlank();
     // With no filter at all, owners/accounts are read straight from their tables
@@ -228,8 +222,7 @@ public class LedgerQueryService {
       %s as "fromOwnerName",%s as "toOwnerName",
       fe.entity_type as "fromOwnerType",re.entity_type as "toOwnerType",
       s.p_laundering as "launderingScore",s.threshold_value as threshold,
-      s.p_laundering>=s.threshold_value as "isSuspicious", w.type_class as "typeClass",
-      array[s.p_0,s.p_1,s.p_2,s.p_3,s.p_4,s.p_5,s.p_6,s.p_7,s.p_8] as probabilities,
+      s.p_laundering>=s.threshold_value as "isSuspicious",
       case when s.job_id is null then 'UNANALYZED' when s.p_laundering>=s.threshold_value then 'SUSPICIOUS' else 'NORMAL' end as judgement
       """
             .formatted("fe.display_name", "re.display_name");
@@ -285,7 +278,6 @@ public class LedgerQueryService {
               + ACCOUNTS
               + " join page p on p.\"txId\"=t.tx_id "
               + PAGE_SCORE
-              + TYPE
               + " order by t.occurred_at desc,t.tx_id";
     } else throw AnalysisService.invalid();
     Object[] countArgs = args.toArray();
@@ -314,15 +306,6 @@ public class LedgerQueryService {
             : ((Number) rows.getFirst().get("_total")).longValue();
     for (var row : rows) {
       row.remove("_total");
-      Object probs = row.remove("probabilities");
-      if (probs instanceof java.sql.Array arr)
-        try {
-          row.put("probabilities", arr.getArray());
-        } catch (java.sql.SQLException e) {
-          throw new IllegalStateException(e);
-        }
-      if (row.get("typeClass") != null)
-        row.put("typeName", CaseSummary.TYPES[((Number) row.get("typeClass")).intValue()]);
     }
     if ("transactions".equals(kind)) new CurrentCaseMembership(jdbc).attach(rows);
     return Map.of(

@@ -370,10 +370,16 @@ public class AnalysisRunner implements AutoCloseable {
                 item.job.stage().name(),
                 item.job.executionId(),
                 item.result.artifact());
-            boolean complete = item.job.stage() == AnalysisStage.ALERTS;
+            // Alert 유형 판정이 끝나야 Alert 구성이 준비한 계획을 유형과 함께 공개하고 분석을 마친다.
+            boolean complete = item.job.stage() == AnalysisStage.ALERT_TYPES;
             if (complete && item.context.runId() != null) {
+              String plans =
+                  service.jdbc.queryForObject(
+                      "select artifact from analysis.stage_results where run_id=? and stage='ALERTS' and completed",
+                      String.class,
+                      item.context.runId());
               new com.moneylaundry.api.analysis.publish.AlertPublisher(service.jdbc)
-                  .publish(item.context.runId(), item.job.executionId(), item.result.artifact());
+                  .publish(item.context.runId(), item.job.executionId(), plans);
               runs.complete(item.context.runId());
             }
             service.jdbc.update(
@@ -399,10 +405,15 @@ public class AnalysisRunner implements AutoCloseable {
         service.tx.executeWithoutResult(
             s -> {
               service.lock(item.job.id());
-              if (service.owns(item.job))
+              if (service.owns(item.job)) {
+                // 공개 직전에 Alert 기준이 바뀌었다: Alert 구성부터 다시 하고, 새 계획의 유형을 다시 판정한다.
                 service.jdbc.update(
-                    "delete from analysis.stage_results where run_id=? and stage='ALERTS'",
+                    "delete from analysis.stage_results where run_id=? and stage in ('ALERTS','ALERT_TYPES')",
                     item.context.runId());
+                service.jdbc.update(
+                    "update analysis.jobs set current_stage='ALERTS' where job_id=? and current_stage='ALERT_TYPES'",
+                    item.job.id());
+              }
             });
         item.result = null;
         addFailure(item, "ALERT_BASELINE_CHANGED", AnalysisFailure.Kind.COMPUTATION);

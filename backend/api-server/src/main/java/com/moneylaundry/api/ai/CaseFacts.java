@@ -41,7 +41,7 @@ public class CaseFacts {
   public Facts build(long caseId) {
     var rows =
         jdbc.queryForList(
-            "select kind, status, summary::text as summary from review.visible_cases where case_id=?",
+            "select kind, status, summary::text as summary, type_probabilities::text as type_probabilities, type_status from review.visible_cases where case_id=?",
             caseId);
     if (rows.isEmpty()) throw ApiException.notFound("사건이 없습니다.");
     var row = rows.getFirst();
@@ -58,6 +58,7 @@ public class CaseFacts {
             + ", 상태 "
             + ("OPEN".equals(row.get("status")) ? "처리 중" : "종결"));
     flow(summary, out);
+    alertType(row, out);
     if ("EPISODE".equals(kind)) episode(caseId, out);
     paths(caseId, out);
     neighbors(caseId, kind, out);
@@ -82,17 +83,6 @@ public class CaseFacts {
       out.add("통화별 송금액: " + amounts(amounts));
     if (s.get("riskScore") instanceof Number risk && risk.doubleValue() > 0)
       out.add("씨앗 거래 최고 모델 점수 " + score(risk));
-    if (s.get("primaryType") != null) {
-      String type = s.get("primaryType").toString();
-      out.add(
-          "모델 추정 유형 "
-              + type
-              + (s.get("typeShare") instanceof Number share && share.doubleValue() > 0
-                  ? " (씨앗 거래 중 " + percent(share) + "가 이 유형 최상위)"
-                  : ""));
-    }
-    if (s.get("typeDistribution") instanceof Map<?, ?> types && !types.isEmpty())
-      out.add("의심 거래 유형별 건수: " + counts(types));
     if (s.get("netFlows") instanceof Map<?, ?> net && !net.isEmpty()) {
       var sorted =
           net.entrySet().stream()
@@ -115,12 +105,24 @@ public class CaseFacts {
       out.add("날짜별 의심 거래 건수(KST): " + counts(days));
   }
 
-  /** Episode 는 소속 Alert 의 요약과, 둘 이상의 Alert 에 나오는 계좌를 더한다. */
+  /** Alert 유형 모델이 이 Alert 의 핵심 거래 묶음에 준 6유형 확률. 해석은 읽는 사람이 한다. */
+  private static void alertType(Map<String, Object> row, List<String> out) {
+    String described =
+        com.moneylaundry.api.review.AlertTypeView.describe(row.get("type_probabilities"));
+    if (described == null) return;
+    out.add("Alert 유형 모델 확률: " + described);
+    String status = String.valueOf(row.get("type_status"));
+    if ("PENDING".equals(status) || "RUNNING".equals(status))
+      out.add("직원이 거래를 빼거나 옮겨 유형을 다시 판정하는 중이며, 위 확률은 바뀌기 전 구성의 것");
+    else if ("FAILED".equals(status)) out.add("거래 구성이 바뀐 뒤 유형 재판정에 실패해, 위 확률은 바뀌기 전 구성의 것");
+  }
+
+  /** Episode 는 소속 Alert 의 요약과 유형, 둘 이상의 Alert 에 나오는 계좌를 더한다. */
   private void episode(long episodeId, List<String> out) {
     var alerts =
         jdbc.queryForList(
             """
-            select c.case_id, c.summary::text as summary from review.episode_alerts ea
+            select c.case_id, c.summary::text as summary, c.type_code from review.episode_alerts ea
             join review.cases c on c.case_id = ea.alert_id
             where ea.episode_id = ? order by c.case_id
             """,
@@ -136,8 +138,12 @@ public class CaseFacts {
               + alert.get("case_id")
               + ": 근거 거래 "
               + s.getOrDefault("txCount", 0)
-              + "건, 추정 유형 "
-              + s.getOrDefault("primaryType", "패턴 미특정")
+              + "건"
+              + (alert.get("type_code") == null
+                  ? ""
+                  : ", 유형 모델 최고 확률 유형 "
+                      + com.moneylaundry.api.review.AlertTypeView.LABELS.get(
+                          alert.get("type_code")))
               + (s.get("riskScore") instanceof Number risk && risk.doubleValue() > 0
                   ? ", 최고 점수 " + score(risk)
                   : "")

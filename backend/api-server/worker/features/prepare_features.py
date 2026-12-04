@@ -5,10 +5,9 @@ the package's build_input writes the targets file. Every model input also carrie
 same model-independent materials (features/materials.py), so the files sent to the
 inference server do not change when a model or its features change.
 
-The binary model judges every frozen TARGET and is prepared here (FEATURES). The type
-model judges only the TARGETs the binary model marked suspicious (p_laundering at or
-above the job's threshold_value, the same value every suspicious count uses), so it is
-prepared during INFERENCE once the binary result is collected (prepare_type).
+The binary model judges every frozen TARGET and is prepared here (FEATURES). The Alert type
+model judges the Alerts Alert 구성 prepared and is prepared in its own stage
+(alert_types/alert_type_inference.py), with the same materials or the server's ledger copy.
 """
 import hashlib
 import json
@@ -24,13 +23,13 @@ from common.worker_transport import ProtocolError
 from features.materials import MATERIALS, REPLICA_MATERIALS, write_materials
 from models import registry
 
-MODEL_KINDS = ("BINARY", "TYPE")
+MODEL_KINDS = ("BINARY",)
 
 
 def versions_for_run(connection, execution):
     """(model_version, feature_version) per model kind; a new run takes the registry defaults."""
-    stored = dict(connection.execute('SELECT model_kind,binding FROM analysis.model_tasks WHERE run_id=%s',
-                                     (execution.run_id,)).fetchall())
+    stored = dict(connection.execute('SELECT model_kind,binding FROM analysis.model_tasks WHERE run_id=%s AND model_kind=ANY(%s)',
+                                     (execution.run_id, list(MODEL_KINDS))).fetchall())
     if not stored:
         return {kind: registry.default(kind).versions() for kind in MODEL_KINDS}
     versions = {kind: (binding.get('model_version'), binding.get('feature_version'))
@@ -60,13 +59,20 @@ def artifact_files(document):
     """[(name, relative path, size, sha256)] of a prepared input.
 
     Version 1 held only targets, 2 adds the materials, 3 adds the removed file for the
-    inference server's ledger copy (with a "replica" position).
+    inference server's ledger copy (with a "replica" position). 4 is an Alert type input:
+    targets and alert_transactions, then the materials (none for a "current" replica).
     """
     if document.get("protocol_version") == 1:
         return [("targets", document["path"], document["size_bytes"], document["sha256"])]
     files = [(f["name"], f["path"], f["size_bytes"], f["sha256"]) for f in document["files"]]
-    expected = REPLICA_MATERIALS if document.get("protocol_version") == 3 else MATERIALS
-    if [name for name, *_ in files] != ["targets", *expected]:
+    if document.get("protocol_version") == 4:
+        replica = document.get("replica")
+        own = ["targets", "alert_transactions"]
+        expected = (own if replica and replica["mode"] == "current" else
+                    own + list(REPLICA_MATERIALS if replica else MATERIALS))
+    else:
+        expected = ["targets", *(REPLICA_MATERIALS if document.get("protocol_version") == 3 else MATERIALS)]
+    if [name for name, *_ in files] != expected:
         raise ProtocolError("Unexpected prepared input files")
     return files
 
@@ -211,20 +217,6 @@ def _record_failure(connection, execution, kind, token, stage="FEATURES"):
         pass
 
 
-def _record_unclaimed_failure(connection, execution, kind, stage="INFERENCE"):
-    """A failure before the task was claimed (reading the binary result): fail it visibly."""
-    try:
-        with connection.transaction():
-            _lock(connection, execution, stage)
-            connection.execute("""
-                UPDATE analysis.model_tasks SET status='FAILED',error_code='PREPARE_FAILED',updated_at=now(),
-                  consecutive_failures=consecutive_failures+1
-                WHERE run_id=%s AND model_kind=%s AND phase='PREPARE' AND status IN ('READY','RETRY_WAIT')
-                """, (execution.run_id, kind))
-    except Exception:
-        pass  # Preserve the original failure, as _record_failure does.
-
-
 def _stage_features(connection, path):
     # Stage bounded batches on this connection without holding application row locks.
     connection.execute("""CREATE TEMP TABLE IF NOT EXISTS prepared_features(
@@ -296,74 +288,8 @@ def _prepare_model(connection, execution, root, kind, versions, *, stage="FEATUR
     return artifact
 
 
-class _SuspiciousTargets:
-    """The frozen input seen through the binary result: only suspicious TARGET IDs."""
-
-    def __init__(self, source, ids, batch_size=4096):
-        self._source, self._ids, self._batch_size = source, ids, batch_size
-        self.connection, self.execution = source.connection, source.execution
-
-    def target_pages(self):
-        for start in range(0, len(self._ids), self._batch_size):
-            yield self._ids[start:start + self._batch_size]
-
-    def check_current(self):
-        self._source.check_current()
-
-
-def _suspicious_ids(connection, execution, storage_root, s3, bucket):
-    """TARGET IDs whose collected binary score reaches the job's threshold_value, ascending."""
-    from scores.result_collection import load_collected
-    load_collected(connection, execution, 'BINARY', storage_root, s3, bucket, 'INFERENCE')
-    # Same comparison as the suspicious count in SCORES (p_laundering>=threshold_value).
-    return [row[0] for row in connection.execute("""
-        SELECT b.tx_id FROM collected_binary b JOIN analysis.jobs j ON j.job_id=%s
-        WHERE b.p_laundering>=j.threshold_value ORDER BY b.tx_id""", (execution.job_id,)).fetchall()]
-
-
-# Result of a type task that had no suspicious TARGET to judge.
-EMPTY_RESULT = {"status": "NO_SUSPICIOUS_TARGET", "row_count": 0}
-
-
-def _complete_without_suspicious(connection, execution, kind):
-    """No suspicious TARGET: the type model has nothing to judge, so no request is sent."""
-    with connection.transaction():
-        _lock(connection, execution, "INFERENCE")
-        changed = connection.execute("""
-            UPDATE analysis.model_tasks SET phase='DONE',status='SUCCEEDED',input_artifact=null,
-              result_artifact=%s::jsonb,execution_id=null,execution_owner=null,consecutive_failures=0,
-              error_code=null,action_required=false,retry_at=null,next_poll_at=null,
-              finished_at=now(),updated_at=now()
-            WHERE run_id=%s AND model_kind=%s AND phase='PREPARE' AND status IN ('READY','RETRY_WAIT')
-            """, (json.dumps(EMPTY_RESULT), execution.run_id, kind)).rowcount
-        if changed != 1:
-            raise StaleExecution("Model preparation is already owned or fenced")
-
-
-def prepare_type(connection, execution, storage_root, s3, bucket, *, full=False):
-    """⑥ 모델 추론 (INFERENCE): prepare the type model from the collected binary result.
-
-    Returns the input artifact, or None when no TARGET is suspicious (the task is then done
-    without a request). full=True resends the whole frozen input after REPLICA_MISMATCH.
-    """
-    versions = versions_for_run(connection, execution)["TYPE"]
-    source = FrozenInput(connection, execution, stage="INFERENCE")
-    try:
-        ids = _suspicious_ids(connection, execution, storage_root, s3, bucket)
-    except StaleExecution:
-        raise
-    except Exception:
-        _record_unclaimed_failure(connection, execution, "TYPE")
-        raise
-    if not ids:
-        _complete_without_suspicious(connection, execution, "TYPE")
-        return None
-    return _prepare_model(connection, execution, Path(storage_root).resolve(), "TYPE", versions,
-                          stage="INFERENCE", full=full, source=_SuspiciousTargets(source, ids))
-
-
 def prepare_full_again(connection, execution, storage_root, kind):
-    """⑥ 모델 추론 (INFERENCE): prepare one model again with its whole frozen input.
+    """⑥ 모델 추론 (INFERENCE): prepare the binary model again with its whole frozen input.
 
     Used when the inference server's ledger copy was not at the delta's base position
     (REPLICA_MISMATCH); the task was reset to PREPARE for a new round.
@@ -381,9 +307,8 @@ def run(connection, execution, context):
 def prepare_features(connection, execution, storage_root):
     """Persist the binary model's input and feature rows before inference.
 
-    Both model tasks are created here; the type task stays in PREPARE until the binary
-    result is collected (prepare_type). Files are retained after an uncertain commit and
-    checked on reuse.
+    The binary model task is created here; the Alert type task is created by its own stage.
+    Files are retained after an uncertain commit and checked on reuse.
     """
     root = Path(storage_root).resolve()
     FrozenInput(connection, execution).check_current()

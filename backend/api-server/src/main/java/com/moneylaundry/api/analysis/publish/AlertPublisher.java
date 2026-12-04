@@ -36,12 +36,16 @@ public final class AlertPublisher {
     }
   }
 
+  /**
+   * Alert 유형 판정(ALERT_TYPES)이 끝난 뒤 Alert 구성(ALERTS)이 준비한 계획을 공개한다. artifact는 ALERTS 체크포인트이고, 핵심 거래가
+   * 있는 계획은 모두 유형을 가져야 한다. 유형 없이 공개되는 Alert는 없다.
+   */
   public void publish(UUID run, UUID execution, String artifact) {
     long publicationStarted = System.nanoTime();
     if (!TransactionSynchronizationManager.isActualTransactionActive())
       throw new IllegalStateException("ALERT_PUBLICATION_REQUIRES_TRANSACTION");
     if (!jdbc.queryForObject(
-        "select exists(select 1 from analysis.jobs j join analysis.runs r on r.run_id=j.current_run_id where r.run_id=? and j.execution_id=? and j.status='RUNNING' and j.current_stage='ALERTS' and r.status in ('READY','ACTIVE'))",
+        "select exists(select 1 from analysis.jobs j join analysis.runs r on r.run_id=j.current_run_id where r.run_id=? and j.execution_id=? and j.status='RUNNING' and j.current_stage='ALERT_TYPES' and r.status in ('READY','ACTIVE'))",
         Boolean.class,
         run,
         execution)) throw new IllegalStateException("ALERT_PLAN_FENCED");
@@ -86,7 +90,7 @@ public final class AlertPublisher {
             Timestamp.class,
             run);
     int[] created = {0};
-    forEachPlan(run, stored -> created[0] += apply(run, object(stored.get("payload")), businessAt));
+    forEachPlan(run, stored -> created[0] += apply(run, stored, businessAt));
     jdbc.update("update analysis.jobs set alert_count=? where current_run_id=?", created[0], run);
     manifest.put("publication", "PUBLISHED");
     manifest.put("createdAlertCount", created[0]);
@@ -176,7 +180,8 @@ public final class AlertPublisher {
     }
   }
 
-  private int apply(UUID run, Map<String, Object> plan, Timestamp at) {
+  private int apply(UUID run, Map<String, Object> stored, Timestamp at) {
+    var plan = object(stored.get("payload"));
     String action = plan.get("action").toString();
     Long target = plan.get("targetAlertId") == null ? null : number(plan.get("targetAlertId"));
     var affected = ids(plan.get("caseIds"));
@@ -198,7 +203,7 @@ public final class AlertPublisher {
       if (target == null) throw new IllegalStateException("ALERT_TARGET_REQUIRED");
       var evidence = object(plan.get("evidence"));
       String fingerprint = plan.get("fingerprint").toString();
-      int version = saveVersion(target, run, fingerprint, evidence);
+      int version = saveVersion(target, run, fingerprint, evidence, stored);
       var changes = publicationChanges(target, version, evidence);
       publishVersion(target, version, evidence, plan, at);
       // 점수 재평가로 근거가 모두 사라진 경우도 근거 소멸로 닫는다.
@@ -315,7 +320,12 @@ public final class AlertPublisher {
     return changes;
   }
 
-  private int saveVersion(long target, UUID run, String fingerprint, Map<String, Object> evidence) {
+  private int saveVersion(
+      long target,
+      UUID run,
+      String fingerprint,
+      Map<String, Object> evidence,
+      Map<String, Object> stored) {
     int version =
         jdbc.queryForObject(
             "select coalesce(max(version),0)+1 from review.alert_versions where alert_id=?",
@@ -331,16 +341,28 @@ public final class AlertPublisher {
         throw new IllegalStateException("ALERT_ROLE_MISMATCH");
     }
     if (!memberIds.containsAll(seedIds)) throw new IllegalStateException("ALERT_SEED_MISSING");
+    // 핵심 거래(SEED · CONNECTION)가 있는 버전은 Alert 유형 판정 결과를 함께 저장한다.
+    boolean core =
+        members.stream().anyMatch(m -> List.of("SEED", "CONNECTION").contains(m.get("role")));
+    if (core != (stored.get("type_code") != null))
+      throw new IllegalStateException("ALERT_TYPE_MISSING");
     jdbc.update(
-        "insert into review.alert_versions(alert_id,version,run_id,fingerprint,evidence,created_at) values(?,?,?,?,?::jsonb,"
+        "insert into review.alert_versions(alert_id,version,run_id,fingerprint,evidence,created_at,"
+            + "type_code,type_probability,type_probabilities,type_model_version) values(?,?,?,?,?::jsonb,"
             + RUN_BUSINESS_AT
-            + ")",
+            + ",?,?,?::jsonb,?)",
         target,
         version,
         run,
         fingerprint,
         encode(evidence),
-        run);
+        run,
+        stored.get("type_code"),
+        stored.get("type_probability"),
+        stored.get("type_probabilities") == null
+            ? null
+            : stored.get("type_probabilities").toString(),
+        stored.get("type_model_version"));
     var values = new ArrayList<Object[]>();
     for (var member : members)
       values.add(
@@ -391,6 +413,29 @@ public final class AlertPublisher {
     jdbc.update(
         "update review.alerts set published_version=?,revision=revision+1 where alert_id=?",
         version,
+        target);
+    // 현재 유형은 공개된 버전의 유형이다. 근거가 사라진 버전은 유형이 없어 앞의 유형을 그대로 둔다.
+    jdbc.update(
+        """
+        update review.alerts a set type_code=v.type_code,type_probability=v.type_probability,
+          type_probabilities=v.type_probabilities,type_model_version=v.type_model_version,
+          type_status='JUDGED',type_status_at=?
+        from review.alert_versions v where a.alert_id=? and v.alert_id=a.alert_id and v.version=?
+          and v.type_code is not null
+        """,
+        at,
+        target,
+        version);
+    // 직원이 빼거나 옮긴 거래가 걸린 열린 Alert는 지금 구성이 이 버전과 다르므로 다시 판정한다.
+    jdbc.update(
+        """
+        update review.alerts set type_status='PENDING',type_request=type_request+1,type_status_at=?
+        where alert_id=? and status='OPEN' and exists(select 1 from review.alert_tx_edits e
+          where e.alert_id=? or e.target_alert_id=?)
+        """,
+        at,
+        target,
+        target,
         target);
     if (rows(evidence.get("seeds")).isEmpty())
       jdbc.update(

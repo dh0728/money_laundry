@@ -102,7 +102,11 @@ public class AiSummaryService {
     if (index.latestTxDate() != null) {
       var types = risk.typeCounts(index.latestTxDate());
       if (!types.isEmpty())
-        lines.add("최근 거래일 " + index.latestTxDate() + " 의심 거래 유형별 건수: " + String.join(", ", types));
+        lines.add(
+            "최근 거래일 "
+                + index.latestTxDate()
+                + " 에 만들어진 Alert 의 유형별 수: "
+                + String.join(", ", types));
     }
     var list = new ArrayList<CaseFacts.Fact>();
     for (int i = 0; i < lines.size(); i++)

@@ -102,7 +102,7 @@ class Request:
     run_id: str | None = None
 
     def __post_init__(self):
-        if type(self.job_id) is not int or self.job_id < 1 or self.model_kind not in ("binary", "type"):
+        if type(self.job_id) is not int or self.job_id < 1 or self.model_kind not in ("binary", "alert_type"):
             raise ProtocolError("Invalid job/model identity")
         if type(self.execution_round) is not int or self.execution_round < 1:
             raise ProtocolError("Invalid execution round")
@@ -193,10 +193,15 @@ def publish(store, request, output_dir, files, target_row_count):
     return document
 
 
-def tx_ids(data):
-    if "tx_id" not in data.column_names or data.schema.field("tx_id").type != pa.int64():
-        raise ProtocolError("tx_id must be int64")
-    ids = data.column("tx_id").to_pylist()
+def key_ids(data, column):
+    """Set of a file's row keys (tx_id, or alert_key for Alert type requests): int64, unique."""
+    if column not in data.column_names or data.schema.field(column).type != pa.int64():
+        raise ProtocolError(f"{column} must be int64")
+    ids = data.column(column).to_pylist()
     if None in ids or len(set(ids)) != len(ids):
-        raise ProtocolError("Null or duplicate tx_id")
+        raise ProtocolError(f"Null or duplicate {column}")
     return set(ids)
+
+
+def tx_ids(data):
+    return key_ids(data, "tx_id")
