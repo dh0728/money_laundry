@@ -234,6 +234,7 @@ public class ReviewService {
       select t.tx_id as "txId",t.occurred_at as "occurredAt",
         f.service_account_id::text as "fromAccountId",r.service_account_id::text as "toAccountId",
         fe.display_name as "fromOwnerName",re.display_name as "toOwnerName",
+        fe.entity_type as "fromOwnerType",re.entity_type as "toOwnerType",
         t.amount_paid as "amountPaid",t.payment_currency as "paymentCurrency",
         t.payment_format as "paymentFormat",s.p_laundering as "launderingScore",
         coalesce(s.p_laundering>=j.threshold_value,false) as "suspicious"

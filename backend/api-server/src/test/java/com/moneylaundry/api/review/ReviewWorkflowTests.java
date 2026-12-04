@@ -647,6 +647,38 @@ class ReviewWorkflowTests {
   }
 
   @Test
+  void board_transactions_carry_owner_types() throws Exception {
+    long a = alert(l1, 1);
+    jdbc.update("update core.owners set entity_type='Corporation'");
+    long receiver =
+        jdbc.queryForObject(
+            "insert into core.owners(service_owner_id,display_name,entity_type) values(gen_random_uuid(),gen_random_uuid()::text,'Individual') returning owner_id",
+            Long.class);
+    long account =
+        jdbc.queryForObject(
+            "insert into core.accounts(bank_id,owner_id) values(999998,?) returning account_id",
+            Long.class,
+            receiver);
+    jdbc.update("update ledger.transactions set to_account_id=? where tx_id=1", account);
+    login("l1a");
+    for (String path : List.of("/api/v1/review/board", "/api/v1/review/board/cases?ids=" + a)) {
+      var transactions = rows(read(path).get("transactions"));
+      assertThat(transactions.stream().filter(t -> number(t.get("txId")) == 1).findFirst())
+          .hasValueSatisfying(
+              t ->
+                  assertThat(t)
+                      .containsEntry("fromOwnerType", "Corporation")
+                      .containsEntry("toOwnerType", "Individual"));
+      assertThat(transactions.stream().filter(t -> number(t.get("txId")) == 2).findFirst())
+          .hasValueSatisfying(
+              t ->
+                  assertThat(t)
+                      .containsEntry("fromOwnerType", "Corporation")
+                      .containsEntry("toOwnerType", "Corporation"));
+    }
+  }
+
+  @Test
   void board_cases_returns_requested_cases_and_missing_ids() throws Exception {
     long a = alert(l1, 1), b = alert(l1, 11);
     login("l1a");
