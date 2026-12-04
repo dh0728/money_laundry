@@ -27,7 +27,7 @@ COPY inference_server.py ./
 COPY inference_worker ./inference_worker
 COPY models ./models
 COPY common ./common
-RUN python -c "import inference_server, inference_worker.inference_compute, models.registry, models.multi_fraudgt_hgb.backend_model.inference, models.multi_fraudgt_hgb.backend_model.preprocessing, models.s14_alert_type.model, lightgbm, sklearn"
+RUN python -c "import inference_server, inference_worker.inference_compute, models.registry, models.multi_fraudgt18.model, models.multi_fraudgt18.fgt18, models.s14_alert_type.model, lightgbm, sklearn"
 
 USER app:app
 EXPOSE 8090

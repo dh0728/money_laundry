@@ -21,7 +21,7 @@
 
 ### 모델과 임시 추론
 
-새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB)이다. 백엔드는 대상 `tx_id`와 재료(`features/materials.py`)만 보내고, 피처·그래프·점수는 추론 서버 `models/multi_fraudgt_hgb`가 만든다. 새 실행의 첫 바인딩 때 `analysis.jobs.threshold_value`를 권장값 0.194997844(`models/multi_fraudgt_hgb/spec.py`의 `RECOMMENDED_THRESHOLD`, 임계값을 바꾸는 유일한 곳)로 기록한다. Alert 유형 모델은 `s14-alert-type-v1`(팀원 ExtraTrees S14-train, 추론 서버 `models/s14_alert_type`)이다. 거래가 아니라 Alert 하나의 핵심 거래(SEED·CONNECTION) 묶음을 판정해 6유형(FAN_OUT·FAN_IN·CYCLE·SCATTER_GATHER·GATHER_SCATTER·RANDOM) 확률을 준다. 테스트용 `demo-random-v1`은 이진 값을 [0,1) 균등 난수로, Alert 유형 값을 6개 균등 난수를 합계 1로 정규화해 만든다. 탐지 성능을 의미하지 않는다.
+새 분석의 이진 모델은 `fraudgt18_e276_v1/materials-v1`(팀원 Multi-FraudGT 18종)이다. 백엔드는 대상 `tx_id`와 재료(`features/materials.py`)만 보내고, 피처·그래프·점수는 추론 서버 `models/multi_fraudgt18`이 만든다. 새 실행의 첫 바인딩 때 `analysis.jobs.threshold_value`를 권장값 0.26505756880786063(검증 정밀도 90% 기준, `models/multi_fraudgt18/spec.py`의 `RECOMMENDED_THRESHOLD`, 임계값을 바꾸는 유일한 곳)로 기록한다. Alert 유형 모델은 `s14-alert-type-v1`(팀원 ExtraTrees S14-train, 추론 서버 `models/s14_alert_type`)이다. 거래가 아니라 Alert 하나의 핵심 거래(SEED·CONNECTION) 묶음을 판정해 6유형(FAN_OUT·FAN_IN·CYCLE·SCATTER_GATHER·GATHER_SCATTER·RANDOM) 확률을 준다. 테스트용 `demo-random-v1`은 이진 값을 [0,1) 균등 난수로, Alert 유형 값을 6개 균등 난수를 합계 1로 정규화해 만든다. 탐지 성능을 의미하지 않는다.
 
 - API와 추론 서버를 함께 배포한다. CSV를 다시 만들 필요는 없다.
 - 기존 일반 더미 바인딩은 유지한다. 삭제된 demo-labels 버전의 미완료 실행은 새 실행이 필요하며 완료 이력은 그대로 둔다.

@@ -10,9 +10,9 @@ Runs keep the versions bound when they were created. A replaced model's package 
 on both sides, so a run still bound to it cannot resume and needs a new run.
 """
 from common.worker_transport import ProtocolError
-from models import alert_targets, demo_random, multi_fraudgt_hgb, s14_alert_type, tx_id_targets
+from models import alert_targets, demo_random, multi_fraudgt18, s14_alert_type, tx_id_targets
 from models.demo_random import build_input as demo_input, spec as demo_spec
-from models.multi_fraudgt_hgb import spec as multi_fraudgt_hgb_spec
+from models.multi_fraudgt18 import spec as multi_fraudgt18_spec
 from models.s14_alert_type import spec as s14_alert_type_spec
 
 
@@ -26,11 +26,11 @@ class ModelPackage:
 
 DEMO_RANDOM = ModelPackage(demo_random.__name__, demo_spec, demo_input)
 # The binary model reads the materials, so its targets file is a tx_id list (models/tx_id_targets.py).
-MULTI_FRAUDGT_HGB = ModelPackage(multi_fraudgt_hgb.__name__, multi_fraudgt_hgb_spec, tx_id_targets)
+MULTI_FRAUDGT18 = ModelPackage(multi_fraudgt18.__name__, multi_fraudgt18_spec, tx_id_targets)
 # The Alert type model judges the Alerts Alert 구성 prepared (alert_types/alert_type_inference.py).
 S14_ALERT_TYPE = ModelPackage(s14_alert_type.__name__, s14_alert_type_spec, alert_targets)
-MODELS = (DEMO_RANDOM, MULTI_FRAUDGT_HGB, S14_ALERT_TYPE)
-DEFAULTS = {"BINARY": MULTI_FRAUDGT_HGB, "ALERT_TYPE": S14_ALERT_TYPE}
+MODELS = (DEMO_RANDOM, MULTI_FRAUDGT18, S14_ALERT_TYPE)
+DEFAULTS = {"BINARY": MULTI_FRAUDGT18, "ALERT_TYPE": S14_ALERT_TYPE}
 
 
 def default(model_kind):

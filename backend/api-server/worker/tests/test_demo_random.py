@@ -16,7 +16,7 @@ class DemoInputTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from features.prepare_features import versions_for_run
-        from models.multi_fraudgt_hgb import spec as binary_spec
+        from models.multi_fraudgt18 import spec as binary_spec
         connection = Mock()
         connection.execute.return_value.fetchall.return_value = []
         self.assertEqual(versions_for_run(connection, SimpleNamespace(run_id='run')),

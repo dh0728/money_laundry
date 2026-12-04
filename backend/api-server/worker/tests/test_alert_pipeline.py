@@ -151,7 +151,7 @@ class AlertPostgresTests(unittest.TestCase):
         from models import registry
         self.admin.execute("UPDATE analysis.input_transactions SET from_account_id=%s,occurred_at='2022-09-02 23:50+09' WHERE run_id=%s AND tx_id=%s",
                            (self.b,self.run,self.ids[1]))
-        with patch.dict(registry.DEFAULTS, BINARY=registry.MULTI_FRAUDGT_HGB):
+        with patch.dict(registry.DEFAULTS, BINARY=registry.MULTI_FRAUDGT18):
             save_alerts(self.admin,self.execution)
         self.assertEqual(self.artifact()['promotedSeedCount'],1)
         plan, = self.plans()

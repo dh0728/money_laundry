@@ -75,7 +75,7 @@
 - Python `worker/analysis_entry.py`는 FEATURES/INFERENCE/SCORES/ALERTS/ALERT_TYPES를, `worker/alert_type_rejudge_entry.py`는 Alert 유형 재판정(§9)을, `worker/ingest_entry.py`는 원장 적재를 맡는다. 설정 없는 모델 실행은 `PIPELINE_NOT_CONFIGURED`이고, Alert 저장에는 원격 추론 설정이 필요하지 않다.
 - Python은 원장 적재 및 analysis 산출물의 DB 읽기/쓰기를 담당한다. Alert는 준비 계획까지만 저장하고 review 공개는 Spring이 분석 완료 트랜잭션에서 수행한다. 자신의 트랜잭션에서 실행 토큰 확인·데이터 저장·단계 완료를 원자 처리하고 Runner가 DB로 확인해야 한다. Java JDBC 트랜잭션에 별도 프로세스가 참여하지 않는다. 원격 추론은 고정 job/request/round 식별자로 상태·결과를 조회하며, 새 executionId만으로 모델을 다시 실행하지 않는다.
 - 모델 요청은 TARGET ID(targets)와 재료(transactions: 고정 입력 거래 전체, accounts: 계좌별 엔티티 유형·은행 국가)를 함께 보낸다. Alert 구성은 달력 이동 탐색용 고정 CONTEXT도 사용한다. Python FEATURES→INFERENCE→SCORES→ALERTS가 연결되어 있으며 구체적인 Alert 정책은 §3.1을 따른다.
-- 새 분석의 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 추론 서버가 재료에서 피처·그래프를 만든다), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(팀원 ExtraTrees S14-train, 6유형)이다. 이진 모델을 바인딩한 실행은 의심 기준을 모델 권장값 0.194997844로 기록한다. 테스트용 시연 변환기 `demo-random-v1/demo-input-v1`의 입력은 TARGET의 `tx_id,demo_value` 또는 Alert의 `alert_key`, 출력은 `tx_id,p_laundering` 또는 `alert_key`와 6유형 열이다. 라벨·패턴 대응표를 읽지 않는다. 이진 값은 [0,1) 균등 난수, 유형 값은 6개 균등 난수를 합계1로 정규화한다. 거래·Alert ID·모델 종류·버전별 seed로 재시도·순서·분할에 무관한 값을 만든다. 탐지 성능을 의미하지 않는다.
+- 새 분석의 이진 모델은 `fraudgt18_e276_v1/materials-v1`(팀원 Multi-FraudGT 18종, 추론 서버가 재료에서 피처·그래프를 만든다), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(팀원 ExtraTrees S14-train, 6유형)이다. 이진 모델을 바인딩한 실행은 의심 기준을 모델 권장값 0.26505756880786063(검증 정밀도 90% 기준)으로 기록한다. 테스트용 시연 변환기 `demo-random-v1/demo-input-v1`의 입력은 TARGET의 `tx_id,demo_value` 또는 Alert의 `alert_key`, 출력은 `tx_id,p_laundering` 또는 `alert_key`와 6유형 열이다. 라벨·패턴 대응표를 읽지 않는다. 이진 값은 [0,1) 균등 난수, 유형 값은 6개 균등 난수를 합계1로 정규화한다. 거래·Alert ID·모델 종류·버전별 seed로 재시도·순서·분할에 무관한 값을 만든다. 탐지 성능을 의미하지 않는다.
 
 ### 1.4 원장 CSV와 적재
 
@@ -109,7 +109,7 @@ BINARY는 고정 TARGET 전체를 거래별로, ALERT_TYPE은 ALERTS가 준비�
 
 입력·결과는 `requests|results/{jobId}/{BINARY|ALERT_TYPE}/{requestId}/` 아래에서 manifest·Parquet·결과 표식을 사용한다. 요청 ID·run·회차·모델/피처 버전, 행 수·정확한 tx_id·alert_key 집합·파일 크기·SHA-256·유한 확률을 검증한다. 원격 COMPLETED만으로 분석을 공개하지 않는다. 구체적인 전송·프로세스 계약은 [worker 문서](worker/README.md), [게시](worker/inference/model_publication.py), [수집](worker/scores/result_collection.py), [추론 서버](../inference-server/README.md)를 따른다.
 
-현재 이진 모델은 `multi280_hgb36_v1/materials-v1`(팀원 Multi-FraudGT + HGB, 결과 p_laundering), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(결과 alert_key와 6유형 확률, 합계1)이다. 버전 선택은 [등록표](worker/models/registry.py), 모델 실행은 추론 서버 `models/`에 있다. 파일 운반과 모델 추론 품질을 동일시하지 않는다.
+현재 이진 모델은 `fraudgt18_e276_v1/materials-v1`(팀원 Multi-FraudGT 18종, 결과 p_laundering), Alert 유형 모델은 `et-s14-train-v1/alert-ledger-v1`(결과 alert_key와 6유형 확률, 합계1)이다. 버전 선택은 [등록표](worker/models/registry.py), 모델 실행은 추론 서버 `models/`에 있다. 파일 운반과 모델 추론 품질을 동일시하지 않는다.
 
 ### 2.2 점수의 의미
 
