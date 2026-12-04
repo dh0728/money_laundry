@@ -253,8 +253,8 @@ class FrozenInputPostgresTests(unittest.TestCase):
 
     def test_binary_model_binding_sends_target_ids_and_records_its_threshold(self):
         from models import registry
-        from models.multi_fraudgt_hgb import spec
-        with patch.dict(registry.DEFAULTS, BINARY=registry.MULTI_FRAUDGT_HGB), \
+        from models.multi_fraudgt18 import spec
+        with patch.dict(registry.DEFAULTS, BINARY=registry.MULTI_FRAUDGT18), \
                 tempfile.TemporaryDirectory(prefix='aml-binary-input-') as root:
             result = json.loads(prepare_features(self.admin, self.execution, root))
             binary = result['models']['BINARY']

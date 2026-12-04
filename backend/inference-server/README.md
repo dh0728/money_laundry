@@ -27,7 +27,7 @@
 
 추론 서버는 백엔드 고정 입력 장부의 사본을 상태 폴더 `replica/`에 Parquet 조각들로 둔다(`inference_worker/replica.py`). 백엔드는 매일 바뀐 거래만 보내고, 새 거래만 있는 날은 사본에 조각 하나를 더한다. 이미 있는 거래가 바뀌거나 빠진 날은 사본을 조각 하나로 다시 쓴다. 모델은 사본의 잠금 안에서 실행되며, 사본을 읽는 방식은 모델이 정한다(`MODEL_CONTRACT.md`).
 
-- 이진 모델 `multi_fraudgt_hgb`는 사본에서 그날의 고정 입력 전체를 읽어 매 요청 피처를 처음부터 다시 계산한다(누적 상태를 두지 않는다). 요청마다 단계별 시간(재료 변환·모델 로딩·전처리·추론·전체)이 `replica/models/multi_fraudgt_hgb/timings.jsonl`에 한 줄씩 남는다.
+- 이진 모델 `multi_fraudgt18`은 사본에서 그날의 고정 입력 전체를 읽어 매 요청 피처를 처음부터 다시 계산한다(누적 상태를 두지 않는다). 요청마다 단계별 시간(재료 변환·모델 로딩·전처리·추론·전체)이 `replica/models/multi_fraudgt18/timings.jsonl`에 한 줄씩 남는다.
 - Alert 유형 모델 `s14_alert_type`은 사본 Parquet에서 판정일마다 필요한 행만 DuckDB로 읽는다(핵심 거래 계좌 소유자들의 60일 거래). 요청마다 판정일별 Alert 수·읽은 거래 수·시간이 `replica/models/s14_alert_type/timings.jsonl`에 남는다.
 - 그 밖의 모델(`USES_LEDGER`를 선언하지 않은 모델)은 지금처럼 그날의 고정 입력 전체(`transactions`, `accounts`)를 사본에서 받는다. 점수는 전체를 보낼 때와 같다.
 
@@ -44,7 +44,7 @@
 | 폴더 | 버전(모델 / 피처) | 쓰는 곳 |
 |---|---|---|
 | `models/demo_random` | `demo-random-v1` / `demo-input-v1` | 시연·테스트용 임의 확률(이진, Alert 유형) |
-| `models/multi_fraudgt_hgb` | `multi280_hgb36_v1` / `materials-v1` | 이진 모델. 팀원 Multi-FraudGT(epoch 280) + HGB + 로지스틱 회귀 결합. `backend_model/`·`assets/`·`models/`는 팀원 전달본 그대로(대상을 날짜 대신 ID로 받는 부분만 추가), `model.py`가 재료 → 팀원 입력 표 변환과 대상별 점수를 맡는다. 내용이 완전히 같은 거래는 팀원 전처리가 하나(가장 작은 ID)만 남기고, 나머지는 그 거래의 점수를 받는다. 점수는 같은 묶음(2,048건)의 다른 대상에 따라 달라질 수 있어 묶음 크기·seed는 `spec.py`에 고정. 가중치 무결성은 전달본의 `assets/provenance.json` SHA-256으로 확인 |
+| `models/multi_fraudgt18` | `fraudgt18_e276_v1` / `materials-v1` | 이진 모델. 팀원 Multi-FraudGT 18종(epoch 276, GNN 하나). `fgt18.py`는 전달 노트북의 코드 셀 그대로, `assets/`·`weights/`는 전달본 그대로다. `model.py`가 재료 → 전달 입력 표 변환과 대상별 점수를 맡는다. 거래 ID는 tx_id 순서대로 0부터 다시 매겨 넘긴다(전달 코드는 2^31 미만 ID를 요구하고 순서만 쓴다). 그래프와 계좌 피처는 고정 입력의 마지막 날 마감 기준이다. 내용이 완전히 같은 거래는 전달 코드가 하나(가장 작은 ID)만 남기고, 나머지는 그 거래의 점수를 받는다. 점수는 같은 묶음(2,048건)의 다른 대상에 따라 달라질 수 있어 묶음 크기·seed는 `spec.py`에 고정. 가중치 무결성은 `weights/model_config.json`의 SHA-256으로 확인 |
 | `models/s14_alert_type` | `et-s14-train-v1` / `alert-ledger-v1` | Alert 유형 모델. 팀원 ExtraTrees S14-train(6유형, 관련도 LightGBM + 326개 피처). `baseline326/`는 전달본 그대로(SHA-256을 `spec.py`로 확인), `model.py`가 Alert별 판정일(최근 핵심 거래의 날)·14일 핵심 거래 최근 64건·60일 원장을 전달본 원장 모드와 같게 만든다. 서비스 장부는 원본 날짜 +364일이라 모델 안에서 364일 당긴다(판정일 한계 2022-08-01~2023-01-29). 결과 열은 `alert_key`와 유형 코드 6개(FAN_OUT, FAN_IN, CYCLE, SCATTER_GATHER, GATHER_SCATTER, RANDOM). Windows에서는 LightGBM이 scikit-learn의 OpenMP를 쓰므로 scikit-learn을 먼저 불러온다. Linux에는 `libgomp1`이 필요하다 |
 
 ## 실행 (공유 추론 서버)
@@ -67,8 +67,8 @@ python -B inference_server.py
 | `INFERENCE_OBJECT_BASE_URL` | 실제 S3 Presigned URL과 scheme·host·prefix가 같은 기본 URL, 끝 `/` 필수. 예 `https://<bucket>.s3.<region>.amazonaws.com/<prefix>/` |
 | `INFERENCE_STATE_DIR` | 재시작 후에도 유지되는 폴더(SQLite 상태·입출력 캐시·서명 URL 저장). 공개 경로로 노출하지 않음 |
 | `INFERENCE_BIND` / `INFERENCE_PORT` | 기본 `127.0.0.1` / `8090`. 앞단 HTTPS 프록시 연결 방식에 맞게 지정 |
-| `MULTI_FRAUDGT_HGB_DEVICE` | 이진 모델 실행 장치. 기본 `cpu`, GPU면 `cuda`. 팀원 검증은 CPU에서 했다 |
-| `MULTI_FRAUDGT_HGB_THREADS` / `MULTI_FRAUDGT_HGB_MEMORY_LIMIT` | 이진 모델 전처리(DuckDB)·CPU 연산 스레드 수와 DuckDB 메모리 한도. 기본 `2` / `2GB` |
+| `MULTI_FRAUDGT18_DEVICE` | 이진 모델 실행 장치. 기본 `cpu`, GPU면 `cuda`. 팀원 검증은 CPU에서 했다 |
+| `MULTI_FRAUDGT18_THREADS` / `MULTI_FRAUDGT18_MEMORY_LIMIT` | 이진 모델 전처리(DuckDB)·CPU 연산 스레드 수와 DuckDB 메모리 한도. 기본 `2` / `2GB` |
 | `INFERENCE_MAX_INPUT_BYTES` | 입력 파일 하나의 최대 바이트. 기본 268435456(256MB). 원장 사본을 전체로 다시 만들 때 누적 이력이 이보다 크면 올린다 |
 
 - 한 번에 하나만 실행한다. 같은 상태 폴더를 두 서버가 함께 열지 않는다.
