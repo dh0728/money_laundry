@@ -16,7 +16,7 @@ import { csvDownloadEntry, inDateRange, LocalQueryTools, matchesSearch } from '.
 import { LiveAlertSettings } from '../features/rules/live-alert-settings';
 import { LiveRuleBacktest } from '../features/rules/live-rule-backtest';
 import { LiveRuleList } from '../features/rules/live-rule-list';
-import { liveActiveRules, liveRules, refreshLiveRules } from '../features/rules/live-rule-store';
+import { liveRules } from '../features/rules/live-rule-store';
 import { useCaseRuleHits } from '../features/rules/case-rule-hits';
 import { useCaseAiSummary } from '../features/investigation/case-ai-summary';
 import { liveSource } from '../features/investigation/live-data.js';
@@ -413,24 +413,18 @@ function CaseReviewActions({ overview }) {
 }
 
 /**
- * 사건 개요. "현재 운영 중인 룰"은 룰 목록(live-rule-store)에서 읽는다.
- * 서비스 모드에서는 사건의 거래에 걸린 운영 룰 적중을 서버에서 읽어 "룰 적중" 칸에 같이 보여 준다.
- * 샘플 모드의 사건은 룰 평가를 돌린 거래가 아니라서 적중 카드는 없고 운영 중인 룰(샘플)만 나온다.
+ * 사건 개요. 서비스 모드에서는 사건의 거래에 걸린 운영 룰 적중을 서버에서 읽어 "룰 적중" 칸에 보여 준다.
+ * 샘플 모드의 사건은 룰 평가를 돌린 거래가 아니라서 적중 카드가 없다.
  */
 function CaseOverview({ overview, appearance }) {
   const hits = useCaseRuleHits(liveRules ? overview?.row?.caseId : undefined);
   const aiSummary = useCaseAiSummary(liveRules ? overview?.row?.caseId : undefined);
-  // 서비스 모드는 로그인할 때 룰 목록을 읽어 둔다. 샘플 모드는 여기서 읽고, 읽고 나면 다시 그린다.
-  const [, setRulesLoaded] = useState(false);
-  useEffect(() => {
-    if (!liveRules) void refreshLiveRules().then(() => setRulesLoaded(true), () => undefined);
-  }, []);
   // Episode 에서는 카드가 어느 Alert 의 것인지 화면 코드로 보여 준다
   const alertCode = id => liveSource().cases.find(row => row.kind === 'Alert' && row.caseId === id)?.code;
   const loading = overview?.row && <CaseOverviewSkeleton episode={overview.row.kind === 'Episode'}
     perPanel={overview.perPanel} initialPanel={overview.initialPanel} />;
   return <Suspense fallback={loading}><PreviewCaseOverview {...overview} appearance={appearance}
-    history={reportHistory(overview?.reportData)} activeRules={liveActiveRules()}
+    history={reportHistory(overview?.reportData)}
     ruleHits={liveRules ? { ...hits, alertCode } : undefined}
     aiSummary={liveRules ? aiSummary : undefined} /></Suspense>;
 }

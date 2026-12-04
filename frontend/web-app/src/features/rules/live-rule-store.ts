@@ -53,10 +53,6 @@ export async function refreshLiveRules(): Promise<RuleList> {
   return list
 }
 
-/** Alert · Episode 상세의 "현재 운영 중인 룰". 운영 버전이 운영 중(ACTIVE)인 룰과 그 버전의 조건 요약이다. */
-export const liveActiveRules = () => rows.filter(row => row.operatingStatus === 'ACTIVE')
-  .map(row => ({ id: row.code, version: row.operatingVersionNo, name: row.name, conditions: row.operatingSummary ?? '' }))
-
 let catalog: Promise<RuleCatalog> | undefined
 /** 템플릿 카탈로그. 한 번 읽으면 화면을 옮겨도 다시 읽지 않는다. 실패하면 다음에 다시 시도한다. */
 export function loadRuleCatalog(): Promise<RuleCatalog> {

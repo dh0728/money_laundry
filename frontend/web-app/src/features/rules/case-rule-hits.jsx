@@ -75,7 +75,7 @@ function RoleAccounts({ group }) {
 export function CaseRuleHits({ state, records = [], alertCode }) {
   if (state.status === 'loading') return <Text className="overview-note" aria-busy="true">룰 적중을 불러오는 중입니다.</Text>;
   if (state.status === 'failed') return <Text role="alert">{state.error}</Text>;
-  if (!state.hits.length) return <Text className="overview-note">이 사건의 거래에 걸린 운영 룰이 없습니다.</Text>;
+  if (!state.hits.length) return <Text className="overview-note">적중한 룰 없음</Text>;
   const codes = new Map(records.map(record => [record.txId, record.code]));
   return <>
     <Text className="overview-note">운영 중인 룰이 이 사건의 거래에 걸린 내역입니다. 모델 점수와는 별개의 근거입니다.</Text>

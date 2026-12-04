@@ -297,7 +297,7 @@ function EpisodeRelations({ relations, transactionCount, reduced }) {
   </Stack>;
 }
 
-function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelection, episodeRelations, ruleHits) {
+function buildPanels(row, evidence, history, reduced, evidenceSelection, episodeRelations, ruleHits) {
   const { records, accounts, focus, flows, inflows, outflows, lead } = evidence;
   const episode = row.kind === 'Episode';
   const caseRuleHits = ruleHits?.status === 'ready' ? ruleHits.hits : [];
@@ -416,15 +416,9 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
       details: flowDetails,
       flowLink,
     },
-    rules: { title: '룰 적중', count: caseRuleHits.length || undefined, content: <>
-      {ruleHits ? <CaseRuleHits state={ruleHits} records={records} alertCode={alertCode} />
-        : <Text className="overview-note">탐지 당시 적중 기록이 없습니다.</Text>}
-      {activeRules.length > 0 && <><Heading level={3}>현재 운영 중인 룰</Heading>
-        <Box as="ul" className="overview-fact-list">{activeRules.map(rule => <Box as="li" key={rule.id}>
-          <LinkTag href={`/rules?rule=${rule.id}`} code={rule.id} />
-          <Text as="strong">v{rule.version} {rule.name}</Text><Text as="span" className="overview-shared-target">{rule.conditions}</Text>
-        </Box>)}</Box></>}
-    </> },
+    rules: { title: '룰 적중', count: caseRuleHits.length || undefined, content: ruleHits
+      ? <CaseRuleHits state={ruleHits} records={records} alertCode={alertCode} />
+      : <Text className="overview-note">탐지 당시 적중 기록이 없습니다.</Text> },
     composition: {
       title: '근거 거래 구성',
       count: records.length,
@@ -456,7 +450,6 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
     detection: <OverviewScoreChart points={scorePoints} reduced={reduced} fill exactTime={episode} />,
     rules: <Box className="overview-panel-hero">
       {ruleHits?.status === 'ready' && <KpiValue value={caseRuleHits.length} unit="이 사건에 걸린 룰 적중" />}
-      <KpiValue value={activeRules.length} unit="현재 운영 중인 룰" />
     </Box>,
   };
   const graphicPanels = { judgment: records.length > 0, accounts: accounts.length > 0, past: prior.length > 0,
@@ -495,8 +488,6 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
         flows.map(flow => [focus.code, flow.currency, flow.inflow, flow.outflow, flow.net, flow.ratio]))
       : caseCsv('flow', ['통화', '연결 거래 금액', '거래 수', '첫 거래 (KST)', '마지막 거래 (KST)'],
         connectedTotals(records).map(row => [row.currency, row.total, row.count, row.first, row.last])),
-    rules: csvDownloadEntry('현재 운영 중인 룰', `${row.code}-active-rules`, ['룰 ID', '버전', '이름', '조건'],
-      activeRules.map(rule => [rule.id, rule.version, rule.name, rule.conditions])),
     composition: episode ? csvDownloadEntry('Alert 연결', `${row.code}-alerts`, ['Alert ID', '관계', '공통 거래 수'],
       [['소속', episodeRelations.members], ['거래 공유', episodeRelations.related]].flatMap(([relation, items]) =>
         items.map(item => [item.code, relation, item.value]))) : distribution,
@@ -784,7 +775,7 @@ function EpisodeOverview({ panels, evidence, summary, row, cases, relations, pri
   </>;
 }
 
-export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, history = [], activeRules = [], reportData, paginationHost, evidenceSelection, ruleHits, aiSummary }) {
+export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, history = [], reportData, paginationHost, evidenceSelection, ruleHits, aiSummary }) {
   const selected = useCaseEvidenceSelection(evidenceSelection);
   // 서비스 모드의 Claude 요약(API.md §14). 읽는 중이거나 실패하면 아래의 규칙 문장을 그대로 쓴다.
   const ai = aiSummary?.status === 'ready' ? aiSummary.summary : null;
@@ -795,7 +786,7 @@ export function PreviewCaseOverview({ row, perPanel, initialPanel, appearance, h
   const episode = row.kind === 'Episode';
   const relations = episode ? episodeAlertEvidence(row, records, reportData?.cases) : undefined;
   const priorCount = relatedJudgments(history, row.code, evidence).length;
-  const panels = buildPanels(row, evidence, history, activeRules, appearance.reduced,
+  const panels = buildPanels(row, evidence, history, appearance.reduced,
     evidenceSelection && { selected, change: evidenceSelection.change }, relations, ruleHits);
   const window = episode ? 15 : 4;
   const incomingByCurrency = !episode && inflows.length > 0 ? Map.groupBy(inflows, record => record.currency) : null;
