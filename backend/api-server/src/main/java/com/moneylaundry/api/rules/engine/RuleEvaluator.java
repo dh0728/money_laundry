@@ -14,9 +14,9 @@ import org.springframework.stereotype.Component;
 /**
  * 룰을 원장에 돌린다. 계산은 PostgreSQL 이 하고 여기서는 순서만 잡는다.
  *
- * <p>임시 표를 쓴다. rule_busy(바쁜 계좌), rule_ftx(세는 거래를 통과한 거래), rule_result(적중), 경로형은 rule_walk(길)도.
- * 트랜잭션이 끝나면 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link #begin} → {@link #busy} → {@link #filtered}
- * → {@link #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
+ * <p>임시 표를 쓴다. rule_busy(바쁜 계좌), rule_busy_side(바쁜 계좌 후보), rule_ftx(세는 거래를 통과한 거래),
+ * rule_result(적중), 경로형은 rule_walk(길)도. 트랜잭션이 끝나면 사라지므로 모든 메서드는 한 트랜잭션 안에서 불러야 한다. 순서는 {@link
+ * #begin} → {@link #busy} → {@link #filtered} → {@link #run} 이고, 세는 거래가 같으면 run 만 여러 번 불러도 된다.
  *
  * <p>룰 쿼리는 한 번에 하나만 돈다. 백테스트와 일일 실행은 {@link #enter} 로 같은 줄에 서고 끝나면 {@link #leave} 로 비킨다. 이 서버 안에서만
  * 지켜진다.
@@ -86,6 +86,10 @@ public class RuleEvaluator {
    * 바쁜 계좌 표를 만든다. 바쁜 계좌 = 어느 busyWindowMinutes 구간에서든 보낸 거래 또는 받은 거래(같은 방향)가 busyMax 건을 넘는 계좌. 세는 거래
    * 필터를 걸기 전의 원장 전체로 센다. 자기 자신에게 보낸 거래는 세지 않는다.
    *
+   * <p>두 단계로 센다. 원장 전체의 구간 합을 구하면 거래가 몇 건뿐인 계좌까지 전부 정렬해야 해서 큰 원장에서 쿼리 한도를 넘는다. ① 방향별 전체 건수가 busyMax
+   * 를 넘는 계좌만 후보로 추린다(조건 없이 인덱스만 읽는다. 전체 건수가 busyMax 이하면 어느 구간도 넘을 수 없고, 조건을 걸면 건수는 줄 뿐이라 빠지는 계좌가
+   * 없다) ② 후보의 거래만 읽어 구간 합을 구한다. 결과는 원장 전체로 구한 것과 같다.
+   *
    * @param known 같은 실행에서 이미 구한 목록. null 이면 원장에서 다시 센다
    * @return 바쁜 계좌의 account_id
    */
@@ -106,11 +110,23 @@ public class RuleEvaluator {
       for (Long account : known) jdbc.update("insert into rule_busy values(?)", account);
       return known;
     }
-    String upTo = until == null ? "" : " and business_date <= ?::date";
+    String upTo = until == null ? "" : " and t.business_date <= ?::date";
     var args = new ArrayList<Object>();
     if (until != null) args.addAll(List.of(until, until));
     args.add(busyMax);
-    // 분마다 건수를 먼저 세고(행 수가 줄어든다) 그 합을 구간으로 더한다. 구간은 그 분을 포함해 busyWindowMinutes 분이다.
+    // ① 후보. side 0 은 보낸 쪽, 1 은 받은 쪽이다.
+    jdbc.execute(
+        """
+        create temp table rule_busy_side on commit drop as
+        select 0 as side, from_account_id as account_id
+        from ledger.transactions group by from_account_id having count(*) > %1$d
+        union all
+        select 1, to_account_id
+        from ledger.transactions group by to_account_id having count(*) > %1$d
+        """
+            .formatted(busyMax));
+    jdbc.execute("analyze rule_busy_side");
+    // ② 분마다 건수를 먼저 세고(행 수가 줄어든다) 그 합을 구간으로 더한다. 구간은 그 분을 포함해 busyWindowMinutes 분이다.
     jdbc.update(
         """
         insert into rule_busy
@@ -119,15 +135,15 @@ public class RuleEvaluator {
                  sum(n) over (partition by account_id, side order by at
                               range between interval '%1$d minutes' preceding and current row) as total
           from (
-            select from_account_id as account_id, 0 as side, date_trunc('minute', occurred_at) as at, count(*) as n
-            from ledger.transactions
-            where from_account_id <> to_account_id%2$s
-            group by from_account_id, date_trunc('minute', occurred_at)
+            select b.account_id, 0 as side, date_trunc('minute', t.occurred_at) as at, count(*) as n
+            from rule_busy_side b join ledger.transactions t on t.from_account_id = b.account_id
+            where b.side = 0 and t.from_account_id <> t.to_account_id%2$s
+            group by b.account_id, date_trunc('minute', t.occurred_at)
             union all
-            select to_account_id, 1, date_trunc('minute', occurred_at), count(*)
-            from ledger.transactions
-            where from_account_id <> to_account_id%2$s
-            group by to_account_id, date_trunc('minute', occurred_at)
+            select b.account_id, 1, date_trunc('minute', t.occurred_at), count(*)
+            from rule_busy_side b join ledger.transactions t on t.to_account_id = b.account_id
+            where b.side = 1 and t.from_account_id <> t.to_account_id%2$s
+            group by b.account_id, date_trunc('minute', t.occurred_at)
           ) per_minute
         ) windowed
         where total > ?
