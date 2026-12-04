@@ -311,6 +311,69 @@ class RuleBacktestTests {
         Long.class);
   }
 
+  @Test
+  void filtered_transactions_match_the_first_pair_check_over_the_whole_ledger() {
+    // 처음 거래하는 상대는 쌍마다의 첫 거래 시각을 한 번에 구해 가린다. 거래마다 더 이른 거래를 찾아 가린 것과 같아야 한다.
+    var random = new Random(11);
+    var accounts = new ArrayList<Long>();
+    for (int i = 0; i < 12; i++) accounts.add(account());
+    for (int i = 0; i < 400; i++) {
+      // 계좌가 적어 같은 쌍이 되풀이되고, 시각이 성겨 같은 쌍 · 같은 시각의 거래도 생긴다. 자기 송금과 금액 미달도 섞인다
+      long from = accounts.get(random.nextInt(12));
+      long to = accounts.get(random.nextInt(12));
+      String at = "2023-09-%02d %02d:00+09".formatted(8 + random.nextInt(6), 6 * random.nextInt(4));
+      pay(from, to, at, random.nextBoolean() ? 2000 : 500);
+    }
+    var definition = catalog.defaults("FAN_OUT"); // 처음 거래하는 상대 AND 건당 ≥ 1,000 USD
+    int cases = 0;
+    for (int window : List.of(0, 60, 1440, 10080))
+      for (var days :
+          List.of(
+              List.of("2023-09-01", "2023-09-30"),
+              List.of("2023-09-10", "2023-09-11"),
+              List.of("2023-09-13", "2023-09-13"),
+              List.of("2023-10-01", "2023-10-02"))) { // 마지막은 거래가 없는 날: 한 건도 남지 않는다
+        definition.put("windowMinutes", window);
+        var expected = firstPairOverWholeLedger(window, days.get(0), days.get(1));
+        if (!expected.isEmpty()) cases++;
+        tx.executeWithoutResult(
+            s -> {
+              evaluator.begin();
+              evaluator.busy(null);
+              evaluator.filtered(definition, days.get(0), days.get(1));
+              assertThat(jdbc.queryForList("select tx_id from rule_ftx order by tx_id", Long.class))
+                  .as("기간 %d분 / %s ~ %s", window, days.get(0), days.get(1))
+                  .isEqualTo(expected);
+            });
+      }
+    // 남는 거래가 하나도 없는 원장이면 비교가 의미 없다
+    assertThat(cases).isGreaterThan(8);
+  }
+
+  /** 고치기 전의 세는 거래 거르기: 검사 날짜를 거래 기준일로 찾고, 거래마다 같은 쌍의 더 이른 거래가 있는지 본다. */
+  private List<Long> firstPairOverWholeLedger(int window, String from, String to) {
+    return jdbc.queryForList(
+        """
+        with bounds as (
+          select min(occurred_at) - make_interval(mins => %d) - interval '1 minute' as lo,
+                 max(occurred_at) + interval '1 minute' as hi
+          from ledger.transactions
+          where business_date between '%s'::date and '%s'::date
+        )
+        select t.tx_id
+        from ledger.transactions t, bounds b
+        where t.from_account_id <> t.to_account_id
+          and t.occurred_at >= b.lo and t.occurred_at < b.hi
+          and t.amount_usd >= 1000
+          and not exists (select 1 from ledger.transactions p
+            where p.from_account_id = t.from_account_id and p.to_account_id = t.to_account_id
+              and (p.occurred_at, p.tx_id) < (t.occurred_at, t.tx_id))
+        order by t.tx_id
+        """
+            .formatted(window, from, to),
+        Long.class);
+  }
+
   // ---- 백테스트 API ----
 
   void login(String username) throws Exception {

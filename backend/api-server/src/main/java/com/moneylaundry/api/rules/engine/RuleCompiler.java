@@ -114,7 +114,8 @@ public final class RuleCompiler {
    *
    * <ul>
    *   <li>TX_USD: 보낸 금액의 USD 환산액
-   *   <li>FIRST_PAIR: 같은 (송금 계좌 → 수취 계좌) 쌍의 더 이른 거래가 없다. 원장 처음부터 본다
+   *   <li>FIRST_PAIR: 같은 (송금 계좌 → 수취 계좌) 쌍의 더 이른 거래가 없다. 원장 처음부터 본다. 쌍마다의 첫 거래 시각 f.first_at 을 쓰므로
+   *       이 조건이 있으면 원장 거래 t 에 {@link #PAIR_FIRST} 를 붙여야 한다({@link #usesPairFirst})
    *   <li>FX_FOLLOW: 송금 계좌가 같은 분에 자기 계좌 안에서 환전했고, 환전해 받은 통화가 이 송금의 통화이며, 보낸 금액 ÷ 환전해 받은 금액이 0.8 ~
    *       1.25
    *   <li>NEAR_TRIGGER_AMOUNT: 여기서는 걸지 않는다(TRUE). 검사 거래마다 범위가 달라서 {@link #evaluate} 의 집계에서 건다
@@ -123,6 +124,23 @@ public final class RuleCompiler {
   public static Sql filter(Map<String, Object> definition) {
     var args = new ArrayList<Object>();
     return new Sql(filterGroup(definition.get("filter"), args), args);
+  }
+
+  /**
+   * 쌍(송금 계좌 → 수취 계좌)마다의 첫 거래 시각을 원장 거래 t 에 붙이는 조인. 인덱스 transactions_pair_time 만 한 번 훑어 구한다. 거래마다 "더
+   * 이른 거래가 있는가"를 따로 찾으면 거래 수만큼 인덱스와 표를 열게 되어 큰 원장에서 쿼리 한도를 넘는다. 모든 거래는 자기 쌍의 줄이 하나 있으므로 이 조인으로 줄이
+   * 늘거나 줄지 않는다.
+   */
+  public static final String PAIR_FIRST =
+      """
+
+      join (select from_account_id, to_account_id, min(occurred_at) as first_at
+            from ledger.transactions group by from_account_id, to_account_id) f
+        on f.from_account_id = t.from_account_id and f.to_account_id = t.to_account_id""";
+
+  /** 세는 거래 조건이 쌍마다의 첫 거래 시각(f.first_at)을 쓰는가. 그러면 {@link #PAIR_FIRST} 를 붙여야 한다. */
+  public static boolean usesPairFirst(Sql filter) {
+    return filter.text().contains("f.first_at");
   }
 
   private static String filterGroup(Object group, List<Object> args) {
@@ -144,10 +162,14 @@ public final class RuleCompiler {
         return "t.amount_usd " + comparator(condition.get("cmp")) + " ?";
       }
       case "FIRST_PAIR" -> {
+        // (시각, tx_id) 순으로 그 쌍의 첫 거래인가. 시각이 쌍의 첫 거래 시각과 같을 때만, 같은 시각에 tx_id 가 더 작은 거래가 있는지 본다.
+        // case 로 묶어 이 순서로 평가되게 한다(뒤의 확인은 표를 열기 때문에 첫 거래 후보에만 돌아야 한다).
         return """
-            not exists (select 1 from ledger.transactions p
-              where p.from_account_id = t.from_account_id and p.to_account_id = t.to_account_id
-                and (p.occurred_at, p.tx_id) < (t.occurred_at, t.tx_id))""";
+            (case when t.occurred_at = f.first_at
+               then not exists (select 1 from ledger.transactions p
+                 where p.from_account_id = t.from_account_id and p.to_account_id = t.to_account_id
+                   and p.occurred_at = t.occurred_at and p.tx_id < t.tx_id)
+               else false end)""";
       }
       case "FX_FOLLOW" -> {
         return """
