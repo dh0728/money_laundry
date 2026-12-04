@@ -203,6 +203,9 @@ public class BacktestRunner implements SmartInitializingSingleton, DisposableBea
     var result = new LinkedHashMap<String, Object>();
     var busy = new ArrayList<Long>();
 
+    // 바쁜 계좌 후보를 먼저 맞춰 두고 따로 커밋한다. 아래 계산이 실패해도 다음 백테스트가 다시 세지 않는다.
+    tx.executeWithoutResult(s -> evaluator.candidates());
+
     // ① 새 버전. 세는 거래가 같으므로 값만 바꾼 실행도 같은 트랜잭션에서 돌린다.
     tx.executeWithoutResult(
         s -> {

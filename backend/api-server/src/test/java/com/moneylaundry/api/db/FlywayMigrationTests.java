@@ -30,7 +30,7 @@ class FlywayMigrationTests {
             jdbc.queryForList(
                 "select version from flyway_schema_history where success and version is not null order by installed_rank",
                 String.class))
-        .containsExactly("1", "2", "3", "4", "5", "6");
+        .containsExactly("1", "2", "3", "4", "5", "6", "7");
     assertThat(
             jdbc.queryForList(
                 "select role||'='||count(*) from core.users group by role", String.class))
@@ -78,6 +78,12 @@ class FlywayMigrationTests {
                 "select count(*) from information_schema.columns where table_schema='analysis' and table_name='runs' and column_name='rule_seeds'",
                 Integer.class))
         .isEqualTo(1);
+    // V7: 바쁜 계좌 후보와 그것을 센 원장의 표시. 처음에는 둘 다 비어 있다.
+    assertThat(
+            jdbc.queryForList(
+                "select table_name::text from information_schema.tables where table_schema='rules' and table_name like 'busy_%' order by 1",
+                String.class))
+        .containsExactly("busy_candidate_state", "busy_candidates");
     assertThat(
             jdbc.queryForList(
                 "select table_name from information_schema.tables where table_schema='public'",
