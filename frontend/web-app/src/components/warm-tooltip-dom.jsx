@@ -79,6 +79,8 @@ export function bindTooltip(trigger, host, { instantOnHover = false, hover = tru
     const side = rect.top < 42 && window.innerHeight - rect.bottom > rect.top ? 'bottom' : 'top';
     api.show({
       id, trigger, content, side,
+      // data-tooltip-lines 가 있으면 글의 줄바꿈을 그대로 보인다(여러 줄 툴팁).
+      lines: trigger.hasAttribute('data-tooltip-lines'),
       warmWindow: api.warmWindow,
     }, mode);
   }

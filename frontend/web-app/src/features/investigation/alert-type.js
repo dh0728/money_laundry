@@ -22,10 +22,12 @@ export function alertTypePattern(type) {
   return `${names[type.code]} ${Math.round(type.probability * 100)}%`;
 }
 
-/** 6유형 확률을 모델 순서대로 [{ code, name, probability }]. */
-export function alertTypeProbabilities(type) {
-  if (!type?.probabilities) return [];
-  return alertTypes.map(({ code, name }) => ({ code, name, probability: type.probabilities[code] ?? 0 }));
+/** 툴팁 글: 6유형을 확률 높은 순으로 한 줄에 하나씩('Cycle 62.0%'). 확률이 없으면 undefined. */
+export function alertTypeTooltip(type) {
+  if (!type?.probabilities) return undefined;
+  return alertTypes.map(({ code, name }) => ({ name, probability: type.probabilities[code] ?? 0 }))
+    .sort((a, b) => b.probability - a.probability)
+    .map(({ name, probability }) => `${name} ${(probability * 100).toFixed(1)}%`).join('\n');
 }
 
 /** Episode 에 묶인 Alert 들의 가장 높은 유형 이름(중복 없이, 모델 순서). */

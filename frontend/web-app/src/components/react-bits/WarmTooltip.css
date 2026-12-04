@@ -145,6 +145,8 @@
   white-space: nowrap;
 }
 
+.warm-tooltip__text[data-lines] { white-space: pre }
+
 .warm-tooltip__kbd {
   display: inline-flex;
   align-items: center;

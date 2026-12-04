@@ -29,7 +29,7 @@ import { modelRiskLabels } from '../settings/model-risk-settings';
 import { CaseRuleHits } from '../rules/case-rule-hits';
 import { caseAssigneeLabel } from './case-assignee';
 import './preview-case-overview.css';
-import { AlertTypeBars, CasePatternTags } from './alert-type-tags.jsx';
+import { CasePatternTags } from './alert-type-tags.jsx';
 import { Box, Heading, Stack, Text, TextParts } from '../../components/layout-primitives';
 import { dataSeriesColors, transactionTotalColor } from '@/components/charts/charts/chart-context';
 
@@ -394,7 +394,6 @@ function buildPanels(row, evidence, history, activeRules, reduced, evidenceSelec
         <CasePatternTags row={row} />
         <SeedSourceTag origin={row.seedOrigin} />
       </Text>
-      <AlertTypeBars type={row.alertType} />
       {/* 룰이 고른 씨앗이 있을 때만: 씨앗 가운데 모델과 룰이 겹친 것, 룰만 고른 것 */}
       {seedSourceSummary(row.seedSources) && <Text className="overview-note">{seedSourceSummary(row.seedSources)}</Text>}
       {focus && <Text><Text as="code">{focus.code}</Text>에 {focus.transactions.size}건 집중</Text>}
