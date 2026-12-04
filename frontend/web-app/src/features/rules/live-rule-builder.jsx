@@ -27,8 +27,10 @@ const groupTitles = { PATTERN: '패턴 템플릿', GENERAL: '일반 템플릿' }
 /** 조건을 잇는 말. 정의의 ALL 은 AND, ANY 는 OR 로 적는다. */
 const matchWord = op => (op === 'ANY' ? 'OR' : 'AND');
 
+// 값과 선택지가 함께 바뀌는 순간(템플릿을 바꾸거나 줄을 지울 때) 드롭다운이 빈 값을 한 번 알려 온다. form 안의 Radix Select 가 숨은 select 에
+// 아직 없는 값을 넣으면서 생기는 일이다. 고를 수 있는 빈 값은 없으므로 버린다. 받으면 조건의 항목이 지워져 저장할 수 없게 된다.
 function RuleSelect({ label, value, options, onChange }) {
-  return <FormDropdown label={label} value={String(value ?? '')} onValueChange={onChange}>
+  return <FormDropdown label={label} value={String(value ?? '')} onValueChange={next => { if (next !== '') onChange(next); }}>
     {options.map(option => <FormDropdownItem key={option.value} value={String(option.value)} disabled={option.disabled}>
       {option.label}
     </FormDropdownItem>)}
@@ -239,7 +241,8 @@ function IfThenBlock({ catalog, template, definition, change }) {
   return <Box className="rule-if-then" role="group" aria-label="조건 블록">
     <Box className="rule-clause" data-clause="if">
       <Text as="span" className="rule-keyword">IF</Text>
-      <Box className="rule-clause-body">
+      {/* 템플릿마다 새로 그린다. 다른 템플릿의 조건 줄을 이어 쓰면 드롭다운이 앞 템플릿의 선택지를 든 채로 새 값을 받는다 */}
+      <Box className="rule-clause-body" key={template.key}>
         <FilterPart catalog={catalog} template={template} definition={definition} side={side} change={change} />
         <WindowPart catalog={catalog} template={template} definition={definition} change={change} />
         <WherePart catalog={catalog} template={template} definition={definition} side={side} change={change} />
