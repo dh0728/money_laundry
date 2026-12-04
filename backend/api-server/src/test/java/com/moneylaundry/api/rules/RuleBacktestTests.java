@@ -249,6 +249,68 @@ class RuleBacktestTests {
         });
   }
 
+  @Test
+  void busy_accounts_match_window_counts_over_the_whole_ledger() {
+    // 바쁜 계좌는 건수가 기준을 넘는 계좌만 추려 구간 합을 구한다. 원장 전체로 구간 합을 구한 것과 같아야 한다.
+    var random = new Random(7);
+    var accounts = new ArrayList<Long>();
+    for (int i = 0; i < 12; i++) accounts.add(account());
+    for (int i = 0; i < 400; i++) {
+      // 앞쪽 계좌에 거래가 몰린다. 자기 자신에게 보낸 거래와 같은 분의 거래도 섞인다
+      long from = accounts.get((int) (12 * Math.pow(random.nextDouble(), 3)));
+      long to = accounts.get((int) (12 * Math.pow(random.nextDouble(), 2)));
+      String at =
+          "2023-09-%02d %02d:%02d+09"
+              .formatted(8 + random.nextInt(6), random.nextInt(24), random.nextInt(60));
+      pay(from, to, at, 100);
+    }
+    int busyCases = 0;
+    for (int max : List.of(1, 5, 15, 40))
+      for (int window : List.of(1, 60, 1440, 4320))
+        for (String until : Arrays.asList("2023-09-09", "2023-09-11", null)) {
+          var expected = busyOverWholeLedger(max, window, until);
+          if (!expected.isEmpty()) busyCases++;
+          var engine = new RuleEvaluator(jdbc, max, window);
+          tx.executeWithoutResult(
+              s -> {
+                engine.begin();
+                assertThat(engine.busy(null, until))
+                    .as("기준 %d건 / %d분 / %s 까지", max, window, until)
+                    .isEqualTo(expected);
+              });
+        }
+    // 바쁜 계좌가 하나도 안 나오는 원장이면 비교가 의미 없다
+    assertThat(busyCases).isGreaterThan(10);
+  }
+
+  /** 고치기 전의 계산. 원장 전체에서 분마다 건수를 세고 계좌 · 방향별 구간 합을 구한다. */
+  private List<Long> busyOverWholeLedger(int max, int window, String until) {
+    String upTo = until == null ? "" : " and business_date <= '" + until + "'::date";
+    return jdbc.queryForList(
+        """
+        select distinct account_id from (
+          select account_id,
+                 sum(n) over (partition by account_id, side order by at
+                              range between interval '%1$d minutes' preceding and current row) as total
+          from (
+            select from_account_id as account_id, 0 as side, date_trunc('minute', occurred_at) as at, count(*) as n
+            from ledger.transactions
+            where from_account_id <> to_account_id%2$s
+            group by from_account_id, date_trunc('minute', occurred_at)
+            union all
+            select to_account_id, 1, date_trunc('minute', occurred_at), count(*)
+            from ledger.transactions
+            where from_account_id <> to_account_id%2$s
+            group by to_account_id, date_trunc('minute', occurred_at)
+          ) per_minute
+        ) windowed
+        where total > %3$d
+        order by account_id
+        """
+            .formatted(window - 1, upTo, max),
+        Long.class);
+  }
+
   // ---- 백테스트 API ----
 
   void login(String username) throws Exception {
