@@ -4,6 +4,8 @@ import com.moneylaundry.api.analysis.AnalysisDeferred;
 import com.moneylaundry.api.analysis.AnalysisFailure;
 import com.moneylaundry.api.analysis.AnalysisStage;
 import com.moneylaundry.api.analysis.AnalysisStageExecutor;
+import com.moneylaundry.api.rules.engine.AlertInputStep;
+import com.moneylaundry.api.rules.engine.RuleRunStep;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -31,9 +33,22 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
   private final String mode;
   private final String storage;
   private java.util.Map<String, String> remoteEnvironment = java.util.Map.of();
-  private java.util.Map<String, String> ingestEnvironment = java.util.Map.of();
   private String analysisUser = "";
   private String analysisPassword = "";
+  private RuleRunStep ruleRunStep;
+  private AlertInputStep alertInputStep;
+
+  /** 룰 일일 실행. ALERTS 단계에서 워커를 띄우기 직전에 돈다. */
+  @Autowired
+  void configureRules(RuleRunStep step) {
+    ruleRunStep = step;
+  }
+
+  /** Alert 생성 설정 고정. ALERTS 단계에서 워커를 띄우기 직전에 돈다. */
+  @Autowired
+  void configureAlertInput(AlertInputStep step) {
+    alertInputStep = step;
+  }
 
   @Autowired
   public void configureDatabase(
@@ -41,24 +56,6 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
       @Value("${app.worker.db-password:}") String password) {
     analysisUser = username;
     analysisPassword = password;
-  }
-
-  @Autowired
-  void configureIngest(
-      @Value("${app.ingest.encryption-key:}") String encryption,
-      @Value("${app.ingest.search-key:}") String search,
-      @Value("${app.ingest.key-version:}") String version,
-      @Value("${app.ingest.fx-rate-version}") String fxVersion) {
-    ingestEnvironment =
-        java.util.Map.of(
-            "INGEST_ENCRYPTION_KEY",
-            encryption,
-            "INGEST_SEARCH_KEY",
-            search,
-            "INGEST_KEY_VERSION",
-            version,
-            "INGEST_FX_VERSION",
-            fxVersion);
   }
 
   @Autowired
@@ -121,27 +118,14 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
   }
 
   private String checkpoint(Context context) {
-    if (jdbc != null && context.stage() == AnalysisStage.INTEGRATE) {
-      var rows =
-          jdbc.queryForList(
-              """
-          select s.artifact from analysis.stage_results s join analysis.jobs j using(job_id)
-          where j.job_id=? and j.status='RUNNING' and j.current_stage='INTEGRATE'
-          and j.execution_id=? and s.stage='INTEGRATE' and s.execution_id=? and s.completed
-          """,
-              String.class,
-              context.jobId(),
-              context.executionId(),
-              context.executionId());
-      return rows.isEmpty() ? null : rows.getFirst();
-    }
     if (jdbc == null
         || context.runId() == null
         || !List.of(
                 AnalysisStage.FEATURES,
                 AnalysisStage.INFERENCE,
                 AnalysisStage.SCORES,
-                AnalysisStage.ALERTS)
+                AnalysisStage.ALERTS,
+                AnalysisStage.ALERT_TYPES)
             .contains(context.stage())) return null;
     var rows =
         jdbc.queryForList(
@@ -152,9 +136,13 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
         where b.job_id=? and b.status='RUNNING' and b.current_stage=?
           and b.execution_id=? and s.execution_id=? and s.run_id=?
           and s.stage=? and s.completed and r.status in ('READY','ACTIVE')
-          and (s.stage='ALERTS' or (select count(*) from analysis.model_tasks m where m.run_id=r.run_id
+          and (s.stage='ALERTS'
+               -- Alert 유형 판정: 판정할 Alert가 없으면 모델 작업이 없고, 있으면 그 작업이 끝나 있어야 한다.
+               or (s.stage='ALERT_TYPES' and not exists(select 1 from analysis.model_tasks m where m.run_id=r.run_id
+                 and m.model_kind='ALERT_TYPE' and not (m.phase='DONE' and m.status='SUCCEEDED' and m.result_artifact is not null)))
+               or (select count(*) from analysis.model_tasks m where m.run_id=r.run_id and m.model_kind='BINARY'
                and ((s.stage='FEATURES' and m.phase='PUBLISH' and m.status='READY' and m.input_artifact is not null)
-                 or (s.stage in ('INFERENCE','SCORES') and m.phase='DONE' and m.status='SUCCEEDED' and m.result_artifact is not null)))=2)
+                 or (s.stage in ('INFERENCE','SCORES') and m.phase='DONE' and m.status='SUCCEEDED' and m.result_artifact is not null)))=1)
         """,
             String.class,
             context.jobId(),
@@ -164,6 +152,54 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
             context.runId(),
             context.stage().name());
     return rows.isEmpty() ? null : rows.getFirst();
+  }
+
+  /** 워커 저장 폴더. 워커 프로세스의 WORKER_STORAGE_DIR 이다. */
+  public Path workerStorage() {
+    return Path.of(storage).toAbsolutePath().resolve("worker");
+  }
+
+  /**
+   * 분석 워커와 같은 인터프리터·DB 계정·추론 설정으로 worker 폴더의 다른 진입점을 띄울 준비를 한다(Alert 유형 재판정). 출력은 버린다: 워커 출력에 원문이
+   * 섞일 수 있다.
+   */
+  public ProcessBuilder workerEntry(String entry, List<String> arguments) {
+    var command =
+        new ArrayList<>(List.of(python, "-B", Path.of(script).resolveSibling(entry).toString()));
+    command.addAll(arguments);
+    return worker(command)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        .redirectError(ProcessBuilder.Redirect.DISCARD);
+  }
+
+  private ProcessBuilder worker(List<String> command) {
+    var builder = new ProcessBuilder(command);
+    builder.environment().put("WORKER_MODE", mode);
+    builder.environment().putAll(remoteEnvironment);
+    if (database != null) {
+      if (analysisUser.isBlank() || analysisPassword.isBlank())
+        throw new AnalysisFailure("WORKER_DB_CONFIGURATION", AnalysisFailure.Kind.PERMANENT);
+      builder.environment().put("WORKER_DB_URL", workerDatabaseUrl(database.getJdbcUrl()));
+      builder.environment().put("WORKER_DB_USER", analysisUser);
+      builder.environment().put("WORKER_DB_PASSWORD", analysisPassword);
+      // Child processes inherit the API environment unless these are explicitly removed.
+      builder
+          .environment()
+          .keySet()
+          .removeIf(
+              key ->
+                  key.startsWith("INGEST_")
+                      || key.startsWith("SPRING_DATASOURCE_")
+                      || key.equals("DB_PASSWORD")
+                      || key.equals("DB_USERNAME")
+                      || key.equals("DB_URL")
+                      || key.equals("PGPASSWORD")
+                      || key.equals("PGUSER")
+                      || key.startsWith("APP_INGEST_")
+                      || key.equals("SPRING_APPLICATION_JSON"));
+      builder.environment().put("WORKER_STORAGE_DIR", workerStorage().toString());
+    }
+    return builder;
   }
 
   @Override
@@ -177,6 +213,39 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
     long startedNanos = System.nanoTime();
     Process process = null;
     try {
+      // ALERTS 단계에서 워커를 띄우기 전에 워커가 읽을 것을 이 분석에 고정한다. 고정하지 못하면 단계를 다시 시도한다.
+      boolean alerts = context.stage() == AnalysisStage.ALERTS && context.runId() != null;
+      // ① 적용 중인 Alert 생성 설정
+      if (alerts && alertInputStep != null) {
+        try {
+          alertInputStep.freeze(context.runId());
+        } catch (org.springframework.dao.DataAccessException e) {
+          throw new AnalysisFailure("DB_UNAVAILABLE", AnalysisFailure.Kind.CONNECTION);
+        }
+      }
+      // ② 운영 · 시험 운영 룰의 적중을 Alert 생성 전에 저장한다. 룰이 실패해도 이 단계는 계속한다(RuleRunStep 이 예외를 던지지 않는다).
+      if (alerts && ruleRunStep != null) ruleRunStep.run(context.runId());
+      // ③ 룰 씨앗: THEN 이 "Alert 생성"인 룰의 운영 적중의 근거 거래. ②가 끝난 뒤의 적중으로 고정한다.
+      if (alerts && alertInputStep != null) {
+        try {
+          alertInputStep.freezeRuleSeeds(context.runId());
+        } catch (org.springframework.dao.DataAccessException e) {
+          throw new AnalysisFailure("DB_UNAVAILABLE", AnalysisFailure.Kind.CONNECTION);
+        }
+      }
+      // Alert 유형 판정의 같은 밤 자동 재시도: 앞 시도에서 실패로 끝난 유형 모델 작업을 새 회차로 연다.
+      if (context.stage() == AnalysisStage.ALERT_TYPES
+          && jdbc != null
+          && context.runId() != null
+          && Boolean.TRUE.equals(
+              jdbc.queryForObject(
+                  "select exists(select 1 from analysis.jobs where job_id=? and status='RUNNING' and current_stage='ALERT_TYPES' and execution_id=? and current_run_id=?)",
+                  Boolean.class,
+                  context.jobId(),
+                  context.executionId(),
+                  context.runId())))
+        com.moneylaundry.api.analysis.AnalysisService.reopenFailedModels(
+            jdbc, context.jobId(), "ALERT_TYPE");
       var command =
           new ArrayList<>(
               List.of(
@@ -193,47 +262,8 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
         command.add("--run-id");
         command.add(context.runId().toString());
       }
-      var builder = new ProcessBuilder(command);
-      builder.environment().put("WORKER_MODE", mode);
-      builder.environment().putAll(remoteEnvironment);
-      if (context.stage() == AnalysisStage.INTEGRATE)
-        builder.environment().putAll(ingestEnvironment);
-      if (database != null) {
-        boolean integrating = context.stage() == AnalysisStage.INTEGRATE;
-        if (!integrating && (analysisUser.isBlank() || analysisPassword.isBlank()))
-          throw new AnalysisFailure("WORKER_DB_CONFIGURATION", AnalysisFailure.Kind.PERMANENT);
-        builder.environment().put("WORKER_DB_URL", workerDatabaseUrl(database.getJdbcUrl()));
-        builder
-            .environment()
-            .put("WORKER_DB_USER", integrating ? database.getUsername() : analysisUser);
-        builder
-            .environment()
-            .put("WORKER_DB_PASSWORD", integrating ? database.getPassword() : analysisPassword);
-        if (!integrating) {
-          // Child processes inherit the API environment unless these are explicitly removed.
-          builder
-              .environment()
-              .keySet()
-              .removeIf(
-                  key ->
-                      key.startsWith("INGEST_")
-                          || key.startsWith("SPRING_DATASOURCE_")
-                          || key.equals("DB_PASSWORD")
-                          || key.equals("DB_USERNAME")
-                          || key.equals("DB_URL")
-                          || key.equals("PGPASSWORD")
-                          || key.equals("PGUSER")
-                          || key.startsWith("APP_INGEST_")
-                          || key.equals("SPRING_APPLICATION_JSON"));
-        }
-        builder
-            .environment()
-            .put(
-                "WORKER_STORAGE_DIR",
-                Path.of(storage).toAbsolutePath().resolve("worker").toString());
-      }
       process =
-          builder
+          worker(command)
               .redirectOutput(ProcessBuilder.Redirect.DISCARD)
               .redirectError(ProcessBuilder.Redirect.DISCARD)
               .start();
@@ -241,14 +271,23 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
         throw new AnalysisFailure("WORKER_TIMEOUT", AnalysisFailure.Kind.COMPUTATION);
       String saved = checkpoint(context);
       if (saved != null) return new Result(saved);
+      // 모델을 기다리는 단계(이진 판정은 INFERENCE, Alert 유형 판정은 ALERT_TYPES)의 76은 실패가 아니라 대기다.
+      String waitingModel =
+          context.stage() == AnalysisStage.INFERENCE
+              ? "BINARY"
+              : context.stage() == AnalysisStage.ALERT_TYPES ? "ALERT_TYPE" : null;
       if (process.exitValue() == 76
-          && context.stage() == AnalysisStage.INFERENCE
+          && waitingModel != null
           && jdbc != null
           && context.runId() != null
           && jdbc.queryForObject(
-              "select count(*)=2 and count(*) filter(where status in ('WAITING','RETRY_WAIT','ACTIVE'))>0 from analysis.model_tasks where run_id=?",
+              "select count(*)=1 and count(*) filter(where status in ('WAITING','RETRY_WAIT','ACTIVE'))>0 from analysis.model_tasks where run_id=? and model_kind=?",
               Boolean.class,
-              context.runId())) throw new AnalysisDeferred();
+              context.runId(),
+              waitingModel)) throw new AnalysisDeferred();
+      if (process.exitValue() == 77 && context.stage() == AnalysisStage.ALERT_TYPES)
+        // 공개를 미루고 같은 밤에 다시 시도한다. 세 번째 실패에서 멈추고, 재개하면 이 단계부터 다시 한다.
+        throw new AnalysisFailure("ALERT_TYPE_FAILED", AnalysisFailure.Kind.COMPUTATION);
       if (process.exitValue() == 77) {
         boolean invalidScores =
             jdbc != null
@@ -261,10 +300,6 @@ public class PythonAnalysisExecutor implements AnalysisStageExecutor {
             invalidScores ? "SCORES_MISMATCH" : "MODEL_TASK_FAILED",
             AnalysisFailure.Kind.PERMANENT);
       }
-      if (process.exitValue() == 81 && context.stage() == AnalysisStage.INTEGRATE)
-        throw new AnalysisDeferred();
-      if (process.exitValue() == 82 && context.stage() == AnalysisStage.INTEGRATE)
-        throw new AnalysisFailure("CUTOFF_SUPERSEDED", AnalysisFailure.Kind.PERMANENT);
       if (process.exitValue() == 78)
         throw new AnalysisFailure("PIPELINE_NOT_CONFIGURED", AnalysisFailure.Kind.PERMANENT);
       if (process.exitValue() == 80)

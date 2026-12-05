@@ -19,9 +19,10 @@ public final class ReviewCaseSql {
       c.case_id,c.kind,c.alert_id,c.status,c.outcome,c.revision,
       c.assignee_id,c.created_at,c.assigned_at,c.closed_at,
       c.published_version,c.review_started_at,
+      c.type_code,c.type_probability,c.type_probabilities,c.type_status,
       (select jsonb_object_agg(key,value) from jsonb_each(c.summary)
-       where key in ('txCount','subjectCount','seedCount','riskScore','primaryType',
+       where key in ('txCount','subjectCount','seedCount','seedSources','riskScore',
          'totalAmountUsd','amountsByCurrency','firstTxAt','lastTxAt',
-         'pendingCount','sourceAlertIds','primaryTypes')) as summary
+         'pendingCount','sourceAlertIds')) as summary
       """;
 }

@@ -32,7 +32,19 @@ public class DemoAnalysisController {
     this.businessTime = businessTime;
   }
 
-  public record Trigger(LocalDate businessDate) {}
+  /**
+   * backfill: freeze the loaded day as history only, without scores or Alerts. Boxed so a body
+   * without it (the normal analysis request) reads as false, not as a null primitive.
+   */
+  public record Trigger(LocalDate businessDate, Boolean backfill) {
+    public Trigger(LocalDate businessDate) {
+      this(businessDate, false);
+    }
+
+    boolean isBackfill() {
+      return Boolean.TRUE.equals(backfill);
+    }
+  }
 
   @PostMapping("/analysis")
   public ResponseEntity<Map<String, Object>> trigger(@RequestBody Trigger input) {
@@ -45,13 +57,14 @@ public class DemoAnalysisController {
             Map.of(
                 "jobId",
                 businessTime == null
-                    ? service.registerDemo(input.businessDate())
+                    ? service.registerDemo(input.businessDate(), input.isBackfill())
                     : service.registerDemo(
                         input.businessDate(),
                         businessTime
                             .now()
                             .atZone(com.moneylaundry.api.common.BusinessTime.KST)
-                            .toLocalDate()),
+                            .toLocalDate(),
+                        input.isBackfill()),
                 "status",
                 "QUEUED"));
   }

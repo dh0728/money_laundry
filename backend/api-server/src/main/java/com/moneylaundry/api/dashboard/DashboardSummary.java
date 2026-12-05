@@ -24,7 +24,8 @@ public record DashboardSummary(
 
   public record Agreement(String agreement, long count) {}
 
-  public record TypeCount(long type, long count) {}
+  /** Alert 유형(FAN_OUT 등)별 Alert 수. */
+  public record TypeCount(String type, long count) {}
 
   public record Personal(long pending, long aged, long closed) {}
 
@@ -82,7 +83,9 @@ public record DashboardSummary(
                       .map(r -> new Agreement((String) r.get("agreement"), count(r, "count")))
                       .toList(),
               ((List<Map<String, Object>>) values.get("types"))
-                  .stream().map(r -> new TypeCount(count(r, "type"), count(r, "count"))).toList(),
+                  .stream()
+                      .map(r -> new TypeCount((String) r.get("type"), count(r, "count")))
+                      .toList(),
               count(values, "pendingReports"));
     }
     Investigation investigation = null;

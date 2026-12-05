@@ -4,6 +4,10 @@ Each model kind is bound to a model package (models/registry.py) when a run star
 the package's build_input writes the targets file. Every model input also carries the
 same model-independent materials (features/materials.py), so the files sent to the
 inference server do not change when a model or its features change.
+
+The binary model judges every frozen TARGET and is prepared here (FEATURES). The Alert type
+model judges the Alerts Alert 구성 prepared and is prepared in its own stage
+(alert_types/alert_type_inference.py), with the same materials or the server's ledger copy.
 """
 import hashlib
 import json
@@ -19,13 +23,13 @@ from common.worker_transport import ProtocolError
 from features.materials import MATERIALS, REPLICA_MATERIALS, write_materials
 from models import registry
 
-MODEL_KINDS = ("BINARY", "TYPE")
+MODEL_KINDS = ("BINARY",)
 
 
 def versions_for_run(connection, execution):
     """(model_version, feature_version) per model kind; a new run takes the registry defaults."""
-    stored = dict(connection.execute('SELECT model_kind,binding FROM analysis.model_tasks WHERE run_id=%s',
-                                     (execution.run_id,)).fetchall())
+    stored = dict(connection.execute('SELECT model_kind,binding FROM analysis.model_tasks WHERE run_id=%s AND model_kind=ANY(%s)',
+                                     (execution.run_id, list(MODEL_KINDS))).fetchall())
     if not stored:
         return {kind: registry.default(kind).versions() for kind in MODEL_KINDS}
     versions = {kind: (binding.get('model_version'), binding.get('feature_version'))
@@ -55,13 +59,20 @@ def artifact_files(document):
     """[(name, relative path, size, sha256)] of a prepared input.
 
     Version 1 held only targets, 2 adds the materials, 3 adds the removed file for the
-    inference server's ledger copy (with a "replica" position).
+    inference server's ledger copy (with a "replica" position). 4 is an Alert type input:
+    targets and alert_transactions, then the materials (none for a "current" replica).
     """
     if document.get("protocol_version") == 1:
         return [("targets", document["path"], document["size_bytes"], document["sha256"])]
     files = [(f["name"], f["path"], f["size_bytes"], f["sha256"]) for f in document["files"]]
-    expected = REPLICA_MATERIALS if document.get("protocol_version") == 3 else MATERIALS
-    if [name for name, *_ in files] != ["targets", *expected]:
+    if document.get("protocol_version") == 4:
+        replica = document.get("replica")
+        own = ["targets", "alert_transactions"]
+        expected = (own if replica and replica["mode"] == "current" else
+                    own + list(REPLICA_MATERIALS if replica else MATERIALS))
+    else:
+        expected = ["targets", *(REPLICA_MATERIALS if document.get("protocol_version") == 3 else MATERIALS)]
+    if [name for name, *_ in files] != expected:
         raise ProtocolError("Unexpected prepared input files")
     return files
 
@@ -83,11 +94,46 @@ def replica_plan(connection, execution, *, full=False):
           WHERE t.run_id=r.run_id AND t.remote_revision IS NOT NULL)
         """, (seq,)).fetchone()[0]
     # Transactions frozen at seq: the server installs a copy only with exactly this many.
-    rows = connection.execute("SELECT count(*) FROM analysis.run_inputs WHERE run_id=%s",
-                              (execution.run_id,)).fetchone()[0]
+    rows = _rows_since(connection, execution.run_id, base, seq) if base else None
+    if rows is None:
+        rows = connection.execute("SELECT count(*) FROM analysis.run_inputs WHERE run_id=%s",
+                                  (execution.run_id,)).fetchone()[0]
     if base:
         return dict(mode="delta", base_seq=base, seq=seq, rows=rows)
     return dict(mode="full", base_seq=0, seq=seq, rows=rows)
+
+
+# A run's frozen input is the ledger versions valid at its position plus its own rows that have
+# none (_UNLEDGERED). Counting it from the base run's recorded count reads only the versions
+# opened or closed since the base; counting the view reads the whole ledger every day.
+_UNLEDGERED = """
+    SELECT count(*) FROM analysis.runs r JOIN analysis.input_transactions i USING(run_id)
+    LEFT JOIN LATERAL (SELECT true AS valid FROM analysis.input_ledger l
+      WHERE l.tx_id=i.tx_id AND l.valid_from_seq<=r.input_seq
+        AND (l.valid_to_seq IS NULL OR l.valid_to_seq>r.input_seq) LIMIT 1) l ON true
+    WHERE r.input_seq=%s AND l.valid IS NULL
+"""
+_LEDGER_GROWTH = """
+    SELECT (SELECT count(*) FROM analysis.input_ledger
+            WHERE valid_from_seq>%(base)s AND valid_from_seq<=%(seq)s
+              AND (valid_to_seq IS NULL OR valid_to_seq>%(seq)s))
+         - (SELECT count(*) FROM analysis.input_ledger
+            WHERE valid_to_seq>%(base)s AND valid_to_seq<=%(seq)s AND valid_from_seq<=%(base)s)
+"""
+
+
+def _rows_since(connection, run, base, seq):
+    """Row count of the run's frozen input from the base run's, or None when that is not recorded."""
+    recorded = connection.execute("""
+        SELECT (t.input_artifact->'replica'->>'rows')::bigint
+        FROM analysis.runs r JOIN analysis.model_tasks t USING(run_id)
+        WHERE r.input_seq=%s AND (t.input_artifact->'replica'->>'seq')::bigint=%s LIMIT 1
+        """, (base, base)).fetchone()
+    if recorded is None or recorded[0] is None:
+        return None
+    unledgered = [connection.execute(_UNLEDGERED, (at,)).fetchone()[0] for at in (base, seq)]
+    growth = connection.execute(_LEDGER_GROWTH, dict(base=base, seq=seq)).fetchone()[0]
+    return recorded[0] - unledgered[0] + growth + unledgered[1]
 
 
 def _existing(connection, execution, root, kind, versions):
@@ -203,8 +249,8 @@ def _save_prepared(connection, execution, kind, token, document, stage="FEATURES
             """, (execution.run_id, kind, document["feature_version"]))
 
 
-def _prepare_model(connection, execution, root, kind, versions, *, stage="FEATURES", full=False):
-    source = FrozenInput(connection, execution, stage=stage)
+def _prepare_model(connection, execution, root, kind, versions, *, stage="FEATURES", full=False, source=None):
+    source = source or FrozenInput(connection, execution, stage=stage)
     source.check_current()
     artifact = _existing(connection, execution, root, kind, versions)
     if artifact is None:
@@ -243,7 +289,7 @@ def _prepare_model(connection, execution, root, kind, versions, *, stage="FEATUR
 
 
 def prepare_full_again(connection, execution, storage_root, kind):
-    """⑥ 모델 추론 (INFERENCE): prepare one model again with its whole frozen input.
+    """⑥ 모델 추론 (INFERENCE): prepare the binary model again with its whole frozen input.
 
     Used when the inference server's ledger copy was not at the delta's base position
     (REPLICA_MISMATCH); the task was reset to PREPARE for a new round.
@@ -259,18 +305,16 @@ def run(connection, execution, context):
 
 
 def prepare_features(connection, execution, storage_root):
-    """Persist each model's input and feature rows before inference.
+    """Persist the binary model's input and feature rows before inference.
 
-    Prepared models survive a later model failure. The existing stage runner still
-    invokes this sequentially; independent publication is a separate dispatcher step.
+    The binary model task is created here; the Alert type task is created by its own stage.
     Files are retained after an uncertain commit and checked on reuse.
     """
     root = Path(storage_root).resolve()
     FrozenInput(connection, execution).check_current()
     versions = versions_for_run(connection, execution)
     _initialize(connection, execution, versions)
-    models = {kind: _prepare_model(connection, execution, root, kind, versions[kind])
-              for kind in MODEL_KINDS}
+    models = {"BINARY": _prepare_model(connection, execution, root, "BINARY", versions["BINARY"])}
     artifact = json.dumps(dict(protocol_version=2, run_id=str(execution.run_id), models=models),
                           sort_keys=True, separators=(",", ":"))
     with connection.transaction():

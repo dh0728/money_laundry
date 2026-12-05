@@ -196,6 +196,8 @@ class Deployment:
                 self.parameters = {f"{prefix}_{key}": self.parameter(path) for key, path in mapping.items()}
                 if self.environment == "dev":
                     self.parameters["DEV_LOCAL_INFERENCE_TOKEN"] = self.parameter("inference/token")
+                    # Claude key for AI summaries (SecureString /aml/dev/ai/anthropic-api-key).
+                    self.parameters["DEV_ANTHROPIC_API_KEY"] = self.parameter("ai/anthropic-api-key")
                     bucket = self.parameters["DEV_S3_BUCKET"]
                     key = self.parameters["DEV_S3_PREFIX"].rstrip("/")
                     self.parameters["DEV_INFERENCE_OBJECT_BASE_URL"] = f"https://{bucket}.s3.{self.region}.amazonaws.com/{key}/"
@@ -206,12 +208,14 @@ class Deployment:
                     require(mode in ("demo", "unconfigured"), "Set prod_worker_mode explicitly.")
                     self.parameters.update(PROD_PRESENTATION_ENABLED=presentation, PROD_WORKER_MODE=mode,
                                            PROD_INFERENCE_API_URL="", PROD_INFERENCE_API_TOKEN="")
+                    # Claude key for AI summaries (SecureString /aml/prod/ai/anthropic-api-key).
+                    self.parameters["PROD_ANTHROPIC_API_KEY"] = self.parameter("ai/anthropic-api-key")
                     if mode == "demo":
                         url = self.config.get("prod_inference_url", "")
                         require(url.startswith("https://"), "Production inference requires an HTTPS URL.")
-                        # Production reaches the same KubeSphere proxy, so it trusts the same public CA.
-                        ca = self.root / "certs/inference/kubesphere/ca.crt"
-                        require(ca.is_file(), "Install the KubeSphere inference public CA first.")
+                        # Production reaches the Naver inference server's proxy, so it trusts the same public CA.
+                        ca = self.root / "certs/inference/naver/ca.crt"
+                        require(ca.is_file(), "Install the Naver inference public CA first.")
                         self.parameters.update(PROD_INFERENCE_API_URL=url,
                                                PROD_INFERENCE_API_TOKEN=self.parameter("inference/token"),
                                                PROD_INFERENCE_CA_HOST_FILE=str(ca))

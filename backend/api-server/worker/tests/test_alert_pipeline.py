@@ -31,13 +31,13 @@ class AlertPostgresTests(unittest.TestCase):
         self.template = self.admin.execute("SELECT to_jsonb(i) FROM analysis.input_transactions i WHERE run_id=%s AND tx_id=%s",(self.run,self.context)).fetchone()[0]
         self.admin.execute("DELETE FROM analysis.input_transactions WHERE run_id=%s AND tx_id=%s",(self.run,self.context))
         for key,score in zip(self.ids,(.9,.1,.9)):
-            self.admin.execute("INSERT INTO analysis.scores(type_class,tx_id,p_laundering,p_0,p_1,p_2,p_3,p_4,p_5,p_6,p_7,p_8,run_id) VALUES(%s,%s,%s,1,0,0,0,0,0,0,0,0,%s)", (0,key,score,self.run))
+            self.admin.execute("INSERT INTO analysis.scores(tx_id,p_laundering,run_id) VALUES(%s,%s,%s)", (key,score,self.run))
         self.coverage(self.run,False)
 
     def coverage(self,run,complete):
         for day in ('2022-09-01','2022-09-02','2022-09-03','2022-09-04'):
             ok = day=='2022-09-02' or (day=='2022-09-03' and complete)
-            self.admin.execute("INSERT INTO analysis.input_coverage VALUES(%s,%s,2,%s,%s,'[]') ON CONFLICT(run_id,business_date) DO UPDATE SET complete=excluded.complete,complete_banks=excluded.complete_banks",(run,day,2 if ok else 0,ok))
+            self.admin.execute("INSERT INTO analysis.input_coverage VALUES(%s,%s,%s,%s) ON CONFLICT(run_id,business_date) DO UPDATE SET complete=excluded.complete,row_count=excluded.row_count",(run,day,ok,2 if ok else 0))
 
     def plans(self):
         return [json.loads(payload) for payload, in self.admin.execute(
@@ -77,6 +77,22 @@ class AlertPostgresTests(unittest.TestCase):
         self.assertEqual(plan['evidence']['contextQuery']['focalAccounts'],[])
         self.assertEqual(self.admin.execute('SELECT count(*) FROM review.alerts').fetchone()[0],0)
         self.assertEqual(before,self.admin.execute('SELECT user_id,last_assigned_at FROM core.users ORDER BY user_id').fetchall())
+
+    def test_context_members_need_the_context_score(self):
+        # ids[1] becomes c -> b at 10:00, within ±24h of the core's a -> b at 23:30, below the seed bars.
+        self.admin.execute("UPDATE analysis.input_transactions SET to_account_id=%s WHERE run_id=%s AND tx_id=%s",
+                           (self.b, self.run, self.ids[1]))
+        for score, expected in ((.05, ['CONTEXT']), (.005, [])):
+            with self.subTest(score=score):
+                self.admin.execute("DELETE FROM analysis.alert_plans WHERE run_id=%s", (self.run,))
+                self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+                self.admin.execute("UPDATE analysis.scores SET p_laundering=%s WHERE run_id=%s AND tx_id=%s",
+                                   (score, self.run, self.ids[1]))
+                save_alerts(self.admin, self.execution)
+                plan, = self.plans()
+                roles = {m['txId']: m['role'] for m in plan['evidence']['transactions']}
+                self.assertEqual([roles[k] for k in roles if k == self.ids[1]], expected)
+                self.assertEqual(sorted(k for k, r in roles.items() if r != 'CONTEXT'), sorted([self.ids[0], self.ids[2]]))
 
     def test_payload_checksum_and_manifest_cover_every_operation(self):
         import hashlib
@@ -128,6 +144,19 @@ class AlertPostgresTests(unittest.TestCase):
         self.assertEqual(self.plans(),[])
         artifact = json.loads(self.admin.execute("SELECT artifact FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'",(self.run,)).fetchone()[0])
         self.assertEqual(artifact['unassignedSeedCount'],2)
+
+    def test_low_score_transaction_on_a_seed_account_is_promoted(self):
+        # ids[1] scored .1 (below .7) now leaves the seed receiver b: the binary model's dual threshold promotes it.
+        from unittest.mock import patch
+        from models import registry
+        self.admin.execute("UPDATE analysis.input_transactions SET from_account_id=%s,occurred_at='2022-09-02 23:50+09' WHERE run_id=%s AND tx_id=%s",
+                           (self.b,self.run,self.ids[1]))
+        with patch.dict(registry.DEFAULTS, BINARY=registry.MULTI_FRAUDGT18):
+            save_alerts(self.admin,self.execution)
+        self.assertEqual(self.artifact()['promotedSeedCount'],1)
+        plan, = self.plans()
+        seed, = [s for s in plan['evidence']['seeds'] if s['txId']==self.ids[1]]
+        self.assertEqual((seed['score'],seed['threshold']),(.1,.7))
 
     def test_rebuild_increments_generation(self):
         save_alerts(self.admin,self.execution)
@@ -212,6 +241,120 @@ class AlertPostgresTests(unittest.TestCase):
         artifact = self.artifact()
         self.assertEqual(artifact['frozenLegacyCount'],1)
         self.assertEqual(artifact['unassignedReasons'],{'FROZEN_LEGACY':2})
+
+    # ----- Alert generation setting pinned to the run (alerts/alert_policy.py) -----
+    def pin(self, version, method='ALGORITHM', **params):
+        """Stand in for Spring's AlertInputStep: pin a setting with these values to the run."""
+        setting = self.admin.execute(
+            "INSERT INTO rules.alert_settings(method,params,policy_version,status,saved_at,applied_at,retired_at)"
+            " VALUES(%s,%s::jsonb,%s,'RETIRED',now(),now(),now()) RETURNING setting_id",
+            (method, json.dumps(params), version)).fetchone()[0]
+        self.admin.execute('UPDATE analysis.runs SET alert_setting_id=%s,alert_policy=%s::jsonb WHERE run_id=%s',
+                           (setting, json.dumps(dict(method=method, policyVersion=version, params=params)), self.run))
+
+    def save_pinned(self):
+        # save_alerts makes the pinned setting the module policy of its process; restore it for the next test.
+        from unittest.mock import patch
+        with patch('alerts.alert_pipeline.POLICY', POLICY):
+            save_alerts(self.admin, self.execution)
+
+    def test_pinned_setting_is_the_policy_of_the_run(self):
+        self.pin('alg-0123456789ab', core_max=32)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual(plan['action'], 'NEW')
+        self.assertEqual((plan['evidence']['policyVersion'], plan['evidence']['policy']['core_max']),
+                         ('alg-0123456789ab', 32))
+        self.assertEqual(self.artifact()['policyVersion'], 'alg-0123456789ab')
+
+    def test_alert_of_the_previous_setting_is_frozen(self):
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertEqual(plan['evidence']['policyVersion'], POLICY.version)
+        self.publish(plan['evidence'])
+        self.pin('alg-0123456789ab', core_max=32)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual((plan['action'], plan['reason']), ('NOOP', 'FROZEN_LEGACY'))
+        artifact = self.artifact()
+        self.assertEqual((artifact['policyVersion'], artifact['frozenLegacyCount']), ('alg-0123456789ab', 1))
+
+    def test_simple_link_setting_groups_seeds_that_share_an_account(self):
+        # The two seeds share account a (e -> a at 22:00, a -> b at 23:30).
+        self.pin('simple-0123456789ab', 'SIMPLE_LINK', link_gap_us=24 * 3_600_000_000)
+        self.save_pinned()
+        plan, = self.plans()
+        evidence = plan['evidence']
+        self.assertEqual((plan['action'], evidence['policyVersion']), ('NEW', 'simple-0123456789ab'))
+        self.assertEqual([s['txId'] for s in evidence['seeds']], sorted(self.ids[0::2]))
+        self.assertEqual([(w['kind'], w['tx_ids']) for w in evidence['witnesses']],
+                         [('SHARED_ACCOUNT', sorted(self.ids[0::2]))])
+        # Simple linking adds no CONNECTION and no CONTEXT members.
+        self.assertEqual({m['role'] for m in evidence['transactions']}, {'SEED'})
+        self.assertEqual(evidence['policy']['link_gap_us'], 24 * 3_600_000_000)
+        # An Alert of the algorithm is frozen under the simple setting like under any other.
+        self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+        self.admin.execute('DELETE FROM analysis.alert_plans WHERE run_id=%s', (self.run,))
+        self.admin.execute('UPDATE analysis.runs SET alert_setting_id=NULL,alert_policy=NULL WHERE run_id=%s', (self.run,))
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.publish(plan['evidence'])
+        self.pin('simple-0123456789ab', 'SIMPLE_LINK')
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertEqual((plan['action'], plan['reason']), ('NOOP', 'FROZEN_LEGACY'))
+
+    def test_pinned_default_values_do_not_freeze_published_alerts(self):
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.publish(plan['evidence'])
+        # The setting screen's default row: same values, so the same policy version as before settings existed.
+        self.pin(POLICY.version, core_max=POLICY.core_max, span_max_us=POLICY.span_max_us)
+        self.save_pinned()
+        plan, = self.plans()
+        self.assertNotEqual(plan['reason'], 'FROZEN_LEGACY')
+        artifact = self.artifact()
+        self.assertEqual((artifact['policyVersion'], artifact['frozenLegacyCount']), (POLICY.version, 0))
+
+    # ----- rule seeds frozen on the run (AlertInputStep.freezeRuleSeeds) -----
+    def rule_seeds(self, seeds):
+        """Stand in for Spring's AlertInputStep: freeze {tx_id: [rule version ids]} on the run."""
+        document = dict(seeds={str(key): versions for key, versions in seeds.items()}, skippedVersionIds=[])
+        self.admin.execute('UPDATE analysis.runs SET rule_seeds=%s::jsonb WHERE run_id=%s', (json.dumps(document), self.run))
+        self.admin.execute("DELETE FROM analysis.stage_results WHERE run_id=%s AND stage='ALERTS'", (self.run,))
+        self.admin.execute('DELETE FROM analysis.alert_plans WHERE run_id=%s', (self.run,))
+
+    def test_rule_seed_joins_the_model_seed_it_is_linked_to(self):
+        model, rule = self.ids[0], self.ids[2]      # e -> a at 22:00 (rule), a -> b at 23:30 (model)
+        # Far below the threshold and below every promotion floor: only a rule can make it a seed.
+        self.admin.execute('UPDATE analysis.scores SET p_laundering=.001 WHERE run_id=%s AND tx_id=%s', (self.run, rule))
+        save_alerts(self.admin, self.execution)
+        self.assertNotIn(rule, [s['txId'] for plan in self.plans() for s in plan['evidence']['seeds']])
+        self.assertEqual(self.artifact()['ruleSeedCount'], 0)
+
+        # A seed outside the input (9999) is ignored; a seed the model chose too is only marked.
+        self.rule_seeds({rule: [7], model: [7, 8], 9999999: [7]})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertEqual(plan['action'], 'NEW')
+        seeds = {s['txId']: s for s in plan['evidence']['seeds']}
+        self.assertEqual(sorted(seeds), sorted((model, rule)))
+        self.assertEqual((seeds[rule]['rules'], seeds[model]['rules']), ([7], [7, 8]))
+        # Only the seed no model step chose is marked rule-only.
+        self.assertEqual((seeds[rule].get('ruleOnly'), seeds[model].get('ruleOnly')), (True, None))
+        self.assertLess(seeds[rule]['score'], seeds[rule]['threshold'])
+        self.assertEqual({m['txId']: m['role'] for m in plan['evidence']['transactions'] if m['role'] == 'SEED'},
+                         {model: 'SEED', rule: 'SEED'})
+        artifact = self.artifact()
+        self.assertEqual((artifact['ruleSeedCount'], artifact['ruleOnlySeedCount'], artifact['unscoredRuleSeedCount']),
+                         (2, 1, 0))
+
+    def test_seed_only_the_model_chose_keeps_its_shape(self):
+        # Evidence published before rule seeds existed must not change: no 'rules' key appears.
+        self.rule_seeds({})
+        save_alerts(self.admin, self.execution)
+        plan, = self.plans()
+        self.assertTrue(all('rules' not in seed for seed in plan['evidence']['seeds']))
 
     # ----- new-seed scope (alert_new_seed_design_20261022.md §3) -----
     def move(self, key, time):
@@ -308,6 +451,13 @@ class AlertPostgresTests(unittest.TestCase):
                            (json.dumps(dict({k: v for k, v in row.items() if k not in ('run_id', 'input_role')},
                                             valid_from_seq=current, valid_to_seq=None)),))
         self.assertEqual(Scope(self.admin, self.run).planned(self.admin, [], set()), {alert})
+
+    def test_scope_leaves_the_planner_setting_as_it_found_it(self):
+        from alerts.alert_scope import Scope
+        with self.admin.transaction():
+            self.admin.execute("SET LOCAL enable_seqscan=on")
+            Scope(self.admin, self.run)
+            self.assertEqual(self.admin.execute("SHOW enable_seqscan").fetchone()[0], 'on')
 
 
 class AlertExtensionTests(unittest.TestCase):
@@ -455,6 +605,29 @@ class AlertExtensionTests(unittest.TestCase):
         self.assertEqual(doc['contextQuery']['lastAt'], (base + timedelta(hours=6) + pad).astimezone(timezone.utc).isoformat())
         self.assertEqual(doc['policyVersion'], 'block-pin-3')
         self.assertEqual(doc['summary']['txCount'], 2)
+
+    def test_neighbour_transactions_render_as_context_members(self):
+        from alerts.alert_pipeline import _build_graphs, _evidence
+        from decimal import Decimal
+        base = datetime.fromisoformat('2022-09-02T10:00:00+09:00')
+        # One bank: an account is (bank, account), so the spoke r1 is the same account on both sides.
+        rows = {key: dict(occurred_at=base + timedelta(hours=hours), from_bank_id=1, to_bank_id=1,
+                          from_account_id=sender, to_account_id=receiver, amount_received=Decimal(1),
+                          receiving_currency='USD', amount_paid=Decimal(1), payment_currency='USD',
+                          amount_usd=Decimal(1000), payment_format='ACH')
+                for key, hours, sender, receiver in ((301, 0, 'hub', 'r0'), (302, 6, 'hub', 'r1'),
+                                                     (303, 20, 'r1', 'x'), (304, 40, 'hub', 'y'))}
+        batch = _build_graphs(rows, [301, 302])
+        graph, = batch.graphs
+        self.assertEqual(graph.context_ids, (303,))
+        seed_info = {key: dict(txId=key, occurredAt=rows[key]['occurred_at'].isoformat(), score=.9, threshold=.7)
+                     for key in (301, 302)}
+        doc = _evidence(graph, rows, {301: dict(p_laundering=.9), 302: dict(p_laundering=.9)}, seed_info,
+                        batch.account_keys)
+        roles = {m['txId']: (m['role'], m['includedReasons']) for m in doc['transactions']}
+        self.assertEqual(roles[303], ('CONTEXT', ['CONTEXT']))
+        self.assertEqual(sorted(roles), [301, 302, 303])
+        self.assertEqual([s['txId'] for s in doc['seeds']], [301, 302])
 
     def test_links_follow_the_current_run_and_stay_out_of_the_fingerprint(self):
         from alerts.alert_pipeline import _extend, _fingerprint, _member_digest

@@ -36,20 +36,23 @@ public final class AlertPublisher {
     }
   }
 
+  /**
+   * Alert 유형 판정(ALERT_TYPES)이 끝난 뒤 Alert 구성(ALERTS)이 준비한 계획을 공개한다. artifact는 ALERTS 체크포인트이고, 핵심 거래가
+   * 있는 계획은 모두 유형을 가져야 한다. 유형 없이 공개되는 Alert는 없다.
+   */
   public void publish(UUID run, UUID execution, String artifact) {
     long publicationStarted = System.nanoTime();
     if (!TransactionSynchronizationManager.isActualTransactionActive())
       throw new IllegalStateException("ALERT_PUBLICATION_REQUIRES_TRANSACTION");
     if (!jdbc.queryForObject(
-        "select exists(select 1 from analysis.jobs j join analysis.runs r on r.run_id=j.current_run_id where r.run_id=? and j.execution_id=? and j.status='RUNNING' and j.current_stage='ALERTS' and r.status in ('READY','ACTIVE'))",
+        "select exists(select 1 from analysis.jobs j join analysis.runs r on r.run_id=j.current_run_id where r.run_id=? and j.execution_id=? and j.status='RUNNING' and j.current_stage='ALERT_TYPES' and r.status in ('READY','ACTIVE'))",
         Boolean.class,
         run,
         execution)) throw new IllegalStateException("ALERT_PLAN_FENCED");
     validateFrozenInput(run);
     if (jdbc.queryForObject(
-        "select exists(select 1 from analysis.run_fact_checks f join ledger.transactions t using(tx_id) where f.run_id=? and f.integration_status<>t.integration_status) or exists(select 1 from analysis.run_scores i left join analysis.current_scores c using(tx_id) where i.run_id=? and i.score_run_id is distinct from c.run_id)",
+        "select exists(select 1 from analysis.run_scores i left join analysis.current_scores c using(tx_id) where i.run_id=? and i.score_run_id is distinct from c.run_id)",
         Boolean.class,
-        run,
         run))
       throw new com.moneylaundry.api.analysis.AnalysisFailure(
           "STALE_INPUT", com.moneylaundry.api.analysis.AnalysisFailure.Kind.PERMANENT);
@@ -87,7 +90,7 @@ public final class AlertPublisher {
             Timestamp.class,
             run);
     int[] created = {0};
-    forEachPlan(run, stored -> created[0] += apply(run, object(stored.get("payload")), businessAt));
+    forEachPlan(run, stored -> created[0] += apply(run, stored, businessAt));
     jdbc.update("update analysis.jobs set alert_count=? where current_run_id=?", created[0], run);
     manifest.put("publication", "PUBLISHED");
     manifest.put("createdAlertCount", created[0]);
@@ -126,34 +129,16 @@ public final class AlertPublisher {
         jdbc.queryForObject(
             """
         with cutoff as (
-          select b.analysis_cutoff_at as at from analysis.runs r join analysis.jobs b using(job_id) where r.run_id=?
+          select r.input_cutoff_at as at from analysis.runs r where r.run_id=?
         ), current_manifest as (
-          select d.business_date,jsonb_build_object(
-            'scopeRevision',s.scope_revision,
-            'banks',coalesce((select jsonb_agg(sb.bank_id order by sb.bank_id)
-              from ingest.reporting_scope_banks sb where sb.business_date=d.business_date),'[]'::jsonb),
-            'reports',coalesce((select jsonb_agg(jsonb_build_object(
-              'setId',rs.set_id,'bankId',rs.bank_id,'versionId',rv.version_id,
-              'revision',rv.revision,'generation',rs.generation,'status',rv.stage_status)
-              order by rs.set_id) from ingest.report_sets rs
-              join ingest.report_versions rv on rv.version_id=rs.current_version_id
-              where rs.business_date=d.business_date and rv.received_at<=cutoff.at),'[]'::jsonb)) as state
-          from (select business_date from ingest.reporting_scopes union select business_date from ingest.report_sets) d
-          cross join cutoff left join ingest.reporting_scopes s using(business_date)
-          where d.business_date <= (cutoff.at at time zone 'Asia/Seoul')::date
+          select u.upload_id from ingest.uploads u cross join cutoff
+          where u.status='COMPLETED' and u.received_at<=cutoff.at
         )
         select exists(select 1 from current_manifest c full join
-          (select business_date,state from analysis.source_manifest where run_id=?) f using(business_date)
-          where c.state is distinct from f.state)
-          or exists(select 1 from analysis.input_transactions i join ledger.transactions t using(tx_id)
-            where i.run_id=? and t.integration_status<>'ACTIVE')
-          or exists(select 1 from analysis.runs r join analysis.input_ledger l
-            on l.valid_from_seq<=r.input_seq and (l.valid_to_seq is null or l.valid_to_seq>r.input_seq)
-            join ledger.transactions t using(tx_id) where r.run_id=? and t.integration_status<>'ACTIVE')
+          (select upload_id from analysis.source_manifest where run_id=?) f using(upload_id)
+          where c.upload_id is null or f.upload_id is null)
         """,
             Boolean.class,
-            run,
-            run,
             run,
             run);
     if (changed)
@@ -195,7 +180,8 @@ public final class AlertPublisher {
     }
   }
 
-  private int apply(UUID run, Map<String, Object> plan, Timestamp at) {
+  private int apply(UUID run, Map<String, Object> stored, Timestamp at) {
+    var plan = object(stored.get("payload"));
     String action = plan.get("action").toString();
     Long target = plan.get("targetAlertId") == null ? null : number(plan.get("targetAlertId"));
     var affected = ids(plan.get("caseIds"));
@@ -217,94 +203,52 @@ public final class AlertPublisher {
       if (target == null) throw new IllegalStateException("ALERT_TARGET_REQUIRED");
       var evidence = object(plan.get("evidence"));
       String fingerprint = plan.get("fingerprint").toString();
-      if ("PROPOSE".equals(action)) {
-        var existing =
-            jdbc.queryForList(
-                "select proposal_id,status from review.alert_change_proposals where target_alert_id=? and evidence_digest=?",
-                target,
-                fingerprint);
-        if (!existing.isEmpty()) {
-          refreshProposal(
-              number(existing.getFirst().get("proposal_id")), plan, run, at, recipients);
-          recordCoverage(run, plan, target);
-          return 0;
-        }
-      }
-      int version = saveVersion(target, run, fingerprint, evidence);
-      if ("PROPOSE".equals(action)) {
-        String proposedAction =
-            rows(evidence.get("seeds")).isEmpty()
-                ? "WITHDRAW"
-                : affected.size() > 1 ? "MERGE" : "UPDATE";
-        long proposal =
-            jdbc.queryForObject(
-                "insert into review.alert_change_proposals(target_alert_id,proposed_version,evidence_digest,status,source_run_id,action,payload,created_at) values(?,?,?,'OPEN',?,?,?::jsonb,?) returning proposal_id",
-                Long.class,
-                target,
-                version,
-                fingerprint,
-                run,
-                proposedAction,
-                encode(proposalPayload(plan)),
-                at);
-        for (var base : rows(plan.get("baselines")))
-          if (affected.contains(number(base.get("alertId"))))
+      int version = saveVersion(target, run, fingerprint, evidence, stored);
+      var changes = publicationChanges(target, version, evidence);
+      publishVersion(target, version, evidence, plan, at);
+      // 점수 재평가로 근거가 모두 사라진 경우도 근거 소멸로 닫는다.
+      boolean withdrawn = rows(evidence.get("seeds")).isEmpty();
+      String eventAction =
+          withdrawn
+              ? "EVIDENCE_WITHDRAWN"
+              : switch (action) {
+                case "MERGE" -> "MERGED";
+                case "FOLLOWUP" -> "FOLLOWUP_CREATED";
+                case "NEW" -> "ALERT_CREATED";
+                default -> "ADDED_EVIDENCE";
+              };
+      long event =
+          event(
+              target,
+              eventAction,
+              at,
+              recipients,
+              publicationSnapshot(changes, affected, references, plan, fingerprint));
+      if ("MERGE".equals(action))
+        for (long source : affected)
+          if (source != target) {
             jdbc.update(
-                "insert into review.alert_proposal_cases(proposal_id,alert_id,expected_revision,expected_published_version,assignee_id) values(?,?,?,?,?)",
-                proposal,
-                base.get("alertId"),
-                base.get("revision"),
-                base.get("publishedVersion"),
-                base.get("assigneeId"));
-        event(
-            target,
-            "CHANGE_PROPOSED",
-            at,
-            recipients,
-            Map.of("proposalId", proposal, "reason", plan.get("reason")));
-      } else {
-        var changes = publicationChanges(target, version, evidence);
-        publishVersion(target, version, evidence, plan, at);
-        String eventAction =
-            switch (action) {
-              case "MERGE" -> "MERGED";
-              case "WITHDRAW" -> "EVIDENCE_WITHDRAWN";
-              case "FOLLOWUP" -> "FOLLOWUP_CREATED";
-              case "NEW" -> "ALERT_CREATED";
-              default -> "ADDED_EVIDENCE";
-            };
-        long event =
-            event(
+                "update review.alerts set merged_into_alert_id=?,revision=revision+1,summary_revision=revision+1 where alert_id=?",
                 target,
-                eventAction,
-                at,
-                recipients,
-                publicationSnapshot(changes, affected, references, plan, fingerprint));
-        if ("MERGE".equals(action))
-          for (long source : affected)
-            if (source != target) {
-              jdbc.update(
-                  "update review.alerts set merged_into_alert_id=?,revision=revision+1,summary_revision=revision+1 where alert_id=?",
-                  target,
-                  source);
-              jdbc.update(
-                  "update review.alerts set merged_into_alert_id=? where merged_into_alert_id=?",
-                  target,
-                  source);
-              jdbc.update(
-                  "insert into review.alert_lineage values(?,?,'MERGED_INTO',?)",
-                  source,
-                  target,
-                  event);
-            }
-        if ("FOLLOWUP".equals(action))
-          for (long source : references)
+                source);
             jdbc.update(
-                "insert into review.alert_lineage values(?,?,'FOLLOWUP_OF',?)",
+                "update review.alerts set merged_into_alert_id=? where merged_into_alert_id=?",
                 target,
+                source);
+            jdbc.update(
+                "insert into review.alert_lineage values(?,?,'MERGED_INTO',?)",
                 source,
+                target,
                 event);
-      }
+            mergeEdits(source, target);
+          }
+      if ("FOLLOWUP".equals(action))
+        for (long source : references)
+          jdbc.update(
+              "insert into review.alert_lineage values(?,?,'FOLLOWUP_OF',?)",
+              target,
+              source,
+              event);
     }
     recordCoverage(run, plan, target);
     return create ? 1 : 0;
@@ -376,70 +320,12 @@ public final class AlertPublisher {
     return changes;
   }
 
-  private void refreshProposal(
-      long id, Map<String, Object> plan, UUID run, Timestamp at, Set<Long> recipients) {
-    var proposal =
-        jdbc.queryForMap("select * from review.alert_change_proposals where proposal_id=?", id);
-    if ("REJECTED".equals(proposal.get("status"))) return;
-    var votes =
-        jdbc.queryForList(
-            "select * from review.alert_proposal_cases where proposal_id=? order by alert_id", id);
-    var bases =
-        rows(plan.get("baselines")).stream()
-            .filter(b -> ids(plan.get("caseIds")).contains(number(b.get("alertId"))))
-            .toList();
-    boolean same =
-        bases.size() == votes.size()
-            && bases.stream()
-                .allMatch(
-                    b ->
-                        votes.stream()
-                            .anyMatch(
-                                v ->
-                                    number(b.get("alertId")) == number(v.get("alert_id"))
-                                        && number(b.get("revision"))
-                                            == number(v.get("expected_revision"))
-                                        && number(b.get("publishedVersion"))
-                                            == number(v.get("expected_published_version"))
-                                        && number(b.get("assigneeId"))
-                                            == number(v.get("assignee_id"))));
-    if (same && "OPEN".equals(proposal.get("status")) && proposalInputCurrent(proposal)) return;
-    long target = number(proposal.get("target_alert_id"));
-    event(
-        target,
-        "PROPOSAL_SUPERSEDED",
-        at,
-        Set.of(),
-        Map.of("proposalId", id, "previousStatus", proposal.get("status"), "votes", votes));
-    jdbc.update("delete from review.alert_proposal_cases where proposal_id=?", id);
-    for (var b : bases)
-      jdbc.update(
-          "insert into review.alert_proposal_cases(proposal_id,alert_id,expected_revision,expected_published_version,assignee_id) values(?,?,?,?,?)",
-          id,
-          b.get("alertId"),
-          b.get("revision"),
-          b.get("publishedVersion"),
-          b.get("assigneeId"));
-    int version =
-        saveVersion(target, run, plan.get("fingerprint").toString(), object(plan.get("evidence")));
-    jdbc.update(
-        "update review.alert_change_proposals set status='OPEN',revision=revision+1,generation=generation+1,source_run_id=?,proposed_version=?,payload=?::jsonb,action=?,resolved_at=null where proposal_id=?",
-        run,
-        version,
-        encode(proposalPayload(plan)),
-        rows(object(plan.get("evidence")).get("seeds")).isEmpty()
-            ? "WITHDRAW"
-            : ids(plan.get("caseIds")).size() > 1 ? "MERGE" : "UPDATE",
-        id);
-    event(
-        target,
-        "CHANGE_PROPOSED",
-        at,
-        recipients,
-        Map.of("proposalId", id, "reason", plan.get("reason")));
-  }
-
-  private int saveVersion(long target, UUID run, String fingerprint, Map<String, Object> evidence) {
+  private int saveVersion(
+      long target,
+      UUID run,
+      String fingerprint,
+      Map<String, Object> evidence,
+      Map<String, Object> stored) {
     int version =
         jdbc.queryForObject(
             "select coalesce(max(version),0)+1 from review.alert_versions where alert_id=?",
@@ -455,16 +341,28 @@ public final class AlertPublisher {
         throw new IllegalStateException("ALERT_ROLE_MISMATCH");
     }
     if (!memberIds.containsAll(seedIds)) throw new IllegalStateException("ALERT_SEED_MISSING");
+    // 핵심 거래(SEED · CONNECTION)가 있는 버전은 Alert 유형 판정 결과를 함께 저장한다.
+    boolean core =
+        members.stream().anyMatch(m -> List.of("SEED", "CONNECTION").contains(m.get("role")));
+    if (core != (stored.get("type_code") != null))
+      throw new IllegalStateException("ALERT_TYPE_MISSING");
     jdbc.update(
-        "insert into review.alert_versions(alert_id,version,run_id,fingerprint,evidence,created_at) values(?,?,?,?,?::jsonb,"
+        "insert into review.alert_versions(alert_id,version,run_id,fingerprint,evidence,created_at,"
+            + "type_code,type_probability,type_probabilities,type_model_version) values(?,?,?,?,?::jsonb,"
             + RUN_BUSINESS_AT
-            + ")",
+            + ",?,?,?::jsonb,?)",
         target,
         version,
         run,
         fingerprint,
         encode(evidence),
-        run);
+        run,
+        stored.get("type_code"),
+        stored.get("type_probability"),
+        stored.get("type_probabilities") == null
+            ? null
+            : stored.get("type_probabilities").toString(),
+        stored.get("type_model_version"));
     var values = new ArrayList<Object[]>();
     for (var member : members)
       values.add(
@@ -482,165 +380,23 @@ public final class AlertPublisher {
     return version;
   }
 
-  private Map<String, Object> proposalPayload(Map<String, Object> plan) {
-    var payload = new LinkedHashMap<>(plan);
-    payload.remove("evidence");
-    payload.remove("coverage");
-    return payload;
-  }
-
-  public boolean proposalInputCurrent(Map<String, Object> proposal) {
-    return jdbc.queryForObject(
-        """
-        select exists(select 1 from analysis.runs r join analysis.jobs j using(job_id)
-          where r.run_id=? and r.status='COMPLETED' and j.status='COMPLETED')
-        and not exists(select 1 from review.alert_transactions m join ledger.transactions t using(tx_id)
-          where m.alert_id=? and m.version=? and t.integration_status<>'ACTIVE')
-        and not exists(select 1 from analysis.run_fact_checks f join ledger.transactions t using(tx_id)
-          where f.run_id=? and f.integration_status is distinct from t.integration_status)
-        and not exists(select 1 from analysis.run_scores i left join analysis.current_scores c using(tx_id)
-          where i.run_id=? and c.run_id is distinct from i.score_run_id and c.run_id is distinct from ?)
-        and not exists(select 1 from analysis.scores s left join analysis.current_scores c using(tx_id)
-          where s.run_id=? and c.run_id is distinct from s.run_id)
-        """,
-        Boolean.class,
-        proposal.get("source_run_id"),
-        proposal.get("target_alert_id"),
-        proposal.get("proposed_version"),
-        proposal.get("source_run_id"),
-        proposal.get("source_run_id"),
-        proposal.get("source_run_id"),
-        proposal.get("source_run_id"));
-  }
-
-  public void accept(Map<String, Object> proposal, Timestamp at) {
-    if (!TransactionSynchronizationManager.isActualTransactionActive())
-      throw new IllegalStateException("ALERT_PUBLICATION_REQUIRES_TRANSACTION");
-    if (!jdbc.queryForObject(
-            """
-        select count(*)>0 and bool_and(coalesce(response='APPROVED' and response_actor=assignee_id and response_at is not null,false))
-        from review.alert_proposal_cases where proposal_id=?
-        """,
-            Boolean.class,
-            proposal.get("proposal_id"))
-        || !proposalInputCurrent(proposal))
-      throw com.moneylaundry.api.common.ApiException.invalidTransition("제안의 동의 또는 근거가 변경됐습니다.");
-    long target = number(proposal.get("target_alert_id"));
-    int version = ((Number) proposal.get("proposed_version")).intValue();
-    var plan = object(proposal.get("payload"));
-    plan.put("action", proposal.get("action"));
-    var evidence =
-        object(
-            jdbc.queryForObject(
-                "select evidence::text from review.alert_versions where alert_id=? and version=?",
-                String.class,
-                target,
-                version));
-    var affected = ids(plan.get("caseIds"));
-    var changes = publicationChanges(target, version, evidence);
-    if ("MERGE".equals(proposal.get("action"))) mergeScopes(target, version, affected);
-    publishVersion(target, version, evidence, plan, at);
-    var recipients =
-        new TreeSet<>(
-            jdbc.queryForList(
-                "select distinct assignee_id from review.alert_proposal_cases where proposal_id=?",
-                Long.class,
-                proposal.get("proposal_id")));
-    String action =
-        "MERGE".equals(proposal.get("action"))
-            ? "MERGED"
-            : "WITHDRAW".equals(proposal.get("action")) ? "EVIDENCE_WITHDRAWN" : "ADDED_EVIDENCE";
-    long event =
-        event(target, action, at, recipients, acceptedSnapshot(changes, proposal, affected, plan));
-    if ("MERGE".equals(proposal.get("action")))
-      for (long source : affected)
-        if (source != target) {
-          jdbc.update(
-              "update review.alerts set merged_into_alert_id=?,revision=revision+1,summary_revision=revision+1 where alert_id=?",
-              target,
-              source);
-          jdbc.update(
-              "update review.alerts set merged_into_alert_id=? where merged_into_alert_id=?",
-              target,
-              source);
-          jdbc.update(
-              "insert into review.alert_lineage values(?,?,'MERGED_INTO',?)",
-              source,
-              target,
-              event);
-        }
-  }
-
-  private Map<String, Object> acceptedSnapshot(
-      Map<String, Object> changes,
-      Map<String, Object> proposal,
-      List<Long> affected,
-      Map<String, Object> plan) {
-    changes.put("proposalId", proposal.get("proposal_id"));
-    changes.put("caseIds", affected);
-    changes.put("reason", plan.get("reason"));
-    return changes;
-  }
-
-  private void mergeScopes(long target, int version, List<Long> affected) {
-    var selected = new TreeMap<Long, Map<String, Object>>();
-    // Preserve employee decisions/exclusions. Conflicting judgments or explicit
-    // role choices need staff resolution; approval must not silently choose one.
-    for (long source : affected)
-      for (var member :
-          jdbc.queryForList(
-              "select * from review.alert_members where alert_id=? order by group_id,tx_id",
-              source)) {
-        long key = number(member.get("tx_id"));
-        var previous = selected.get(key);
-        if (previous != null) {
-          if ("EXCLUDED".equals(previous.get("state"))) continue;
-          if (!"EXCLUDED".equals(member.get("state"))
-              && (!Objects.equals(previous.get("review_role"), member.get("review_role"))
-                  || ("DECIDED".equals(previous.get("state"))
-                      && "DECIDED".equals(member.get("state"))
-                      && !Objects.equals(previous.get("decision"), member.get("decision")))))
-            throw com.moneylaundry.api.common.ApiException.invalidTransition(
-                "병합 대상의 판정 또는 조사 역할이 충돌합니다. 범위를 확인하세요.");
-          if ("DECIDED".equals(previous.get("state")) && "PENDING".equals(member.get("state")))
-            continue;
-        }
-        selected.put(key, member);
-      }
-    if (selected.isEmpty()) return;
-    var groups =
-        jdbc.queryForList(
-            "select group_id from review.alert_groups where alert_id=? order by group_id",
-            Long.class,
-            target);
-    long group =
-        groups.isEmpty()
-            ? jdbc.queryForObject(
-                "insert into review.alert_groups(alert_id,label,evidence_version) values(?,?,?) returning group_id",
-                Long.class,
-                target,
-                "Alert " + target,
-                version)
-            : groups.getFirst();
-    for (var member : selected.values()) {
-      // Invalidated facts remain in the original immutable evidence and events;
-      // they are never reintroduced into the survivor's active scope.
-      if (!jdbc.queryForObject(
-          "select exists(select 1 from review.alert_transactions where alert_id=? and version=? and tx_id=?)",
-          Boolean.class,
-          target,
-          version,
-          member.get("tx_id"))) continue;
-      jdbc.update(
-          "insert into review.alert_members(group_id,alert_id,tx_id,evidence_version,review_role,state,decision) values(?,?,?,?,?,?,?) on conflict(group_id,tx_id) do update set review_role=excluded.review_role,state=excluded.state,decision=excluded.decision",
-          group,
-          target,
-          member.get("tx_id"),
-          version,
-          member.get("review_role"),
-          member.get("state"),
-          member.get("decision"));
-    }
+  /** 병합으로 사라지는 Alert에서 직원이 뺀 거래 기록을 남는 Alert로 옮긴다. */
+  private void mergeEdits(long source, long target) {
+    jdbc.update(
+        "delete from review.alert_tx_edits where (alert_id=? and target_alert_id=?) or (alert_id=? and target_alert_id=?)",
+        source,
+        target,
+        target,
+        source);
+    jdbc.update(
+        "delete from review.alert_tx_edits e where e.alert_id=? and exists(select 1 from review.alert_tx_edits k where k.alert_id=? and k.tx_id=e.tx_id)",
+        source,
+        target);
+    jdbc.update("update review.alert_tx_edits set alert_id=? where alert_id=?", target, source);
+    jdbc.update(
+        "update review.alert_tx_edits set target_alert_id=? where target_alert_id=?",
+        target,
+        source);
   }
 
   void publishVersion(
@@ -658,35 +414,30 @@ public final class AlertPublisher {
         "update review.alerts set published_version=?,revision=revision+1 where alert_id=?",
         version,
         target);
-    // Once staff has materialized a scope, only explicit publication changes it.
-    var groups =
-        jdbc.queryForList(
-            "select group_id from review.alert_groups where alert_id=? order by group_id",
-            Long.class,
-            target);
-    if (!groups.isEmpty()) {
-      long group = groups.getFirst();
-      jdbc.update(
-          "update review.alert_groups set evidence_version=?,revision=revision+1 where group_id=?",
-          version,
-          group);
-      jdbc.update(
-          """
-          insert into review.alert_members(group_id,alert_id,tx_id,evidence_version,review_role,state)
-          select ?,t.alert_id,t.tx_id,t.version,
-            case when t.role='CONTEXT' then 'CONTEXT' else 'SUBJECT' end,'PENDING'
-          from review.alert_transactions t where t.alert_id=? and t.version=?
-          on conflict(group_id,tx_id) do update set evidence_version=
-            case when review.alert_members.state='PENDING' then excluded.evidence_version
-                 else review.alert_members.evidence_version end
-          """,
-          group,
-          target,
-          version);
-      // Historical membership/decisions remain untouched. effective_members intersects
-      // saved scope with the published version, independently of employee judgments.
-    }
-    if ("WITHDRAW".equals(plan.get("action")))
+    // 현재 유형은 공개된 버전의 유형이다. 근거가 사라진 버전은 유형이 없어 앞의 유형을 그대로 둔다.
+    jdbc.update(
+        """
+        update review.alerts a set type_code=v.type_code,type_probability=v.type_probability,
+          type_probabilities=v.type_probabilities,type_model_version=v.type_model_version,
+          type_status='JUDGED',type_status_at=?
+        from review.alert_versions v where a.alert_id=? and v.alert_id=a.alert_id and v.version=?
+          and v.type_code is not null
+        """,
+        at,
+        target,
+        version);
+    // 직원이 빼거나 옮긴 거래가 걸린 열린 Alert는 지금 구성이 이 버전과 다르므로 다시 판정한다.
+    jdbc.update(
+        """
+        update review.alerts set type_status='PENDING',type_request=type_request+1,type_status_at=?
+        where alert_id=? and status='OPEN' and exists(select 1 from review.alert_tx_edits e
+          where e.alert_id=? or e.target_alert_id=?)
+        """,
+        at,
+        target,
+        target,
+        target);
+    if (rows(evidence.get("seeds")).isEmpty())
       jdbc.update(
           "update review.alerts set status='CLOSED',outcome='SCOPE_CLEARED',closed_at=? where alert_id=?",
           at,

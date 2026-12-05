@@ -66,7 +66,7 @@ def graph_view(graph):
 def main():
     st.set_page_config(page_title='AML 시연', layout='wide')
     st.title('거래 분석 · Alert 시연')
-    st.caption('백엔드가 공개한 결과를 조회합니다. 사건 판정·거래 이동 기능은 아직 제공하지 않습니다.')
+    st.caption('백엔드가 공개한 결과를 조회합니다. 조사·판정은 웹 화면에서 합니다.')
     st.caption('모든 시각은 한국 표준시 KST(UTC+09:00)로 표시합니다.')
     with st.sidebar:
         base = st.text_input('백엔드 주소', os.getenv('AML_DEMO_API_URL', 'http://127.0.0.1:8080'))
@@ -86,13 +86,13 @@ def main():
         jobs = page_view(client, 'batch-jobs', {'type': 'ANALYSIS'}, 'jobs_' + base,
                          ['jobId', 'analysisDate', 'status', 'currentStage', 'rowCount', 'errorCode'])
         if not jobs:
-            st.info('분석 작업이 없습니다. 은행 목업 업로드와 백엔드 분석 실행 후 조회하세요.')
+            st.info('분석 작업이 없습니다. 조작패널에서 원장 파일 전송과 분석 실행 후 조회하세요.')
             return
         job_id = st.selectbox('분석 작업 선택', [j['jobId'] for j in jobs], key='job_' + base)
         job = client.get(f'batch-jobs/{job_id}')
         st.warning(model_label(job))
         st.write({'상태': job.get('status'), '단계': job.get('currentStage'),
-                  '이진 모델': job.get('modelVersionBinary'), '패턴 모델': job.get('modelVersionType')})
+                  '이진 모델': job.get('modelVersionBinary'), '유형 모델': job.get('modelVersionType')})
         if job.get('status') != 'COMPLETED':
             st.info('아직 완료되지 않은 작업입니다. 아래에 미완료 결과를 대신 표시하지 않습니다.')
             if job.get('errorCode'):
@@ -104,7 +104,7 @@ def main():
         cols[1].metric('Alert', counters.get('alertCount', 0))
         st.subheader('2. 의심 거래')
         page_view(client, 'suspicious-transactions', {'jobId': job_id}, f'tx_{base}_{job_id}',
-                  ['txId', 'txAt', 'fromBank', 'toBank', 'amountUsd', 'launderingScore', 'typeName'])
+                  ['txId', 'txAt', 'fromBank', 'toBank', 'amountUsd', 'launderingScore'])
         st.subheader('3. Alert')
         alerts = page_view(client, 'alerts', {'jobId': job_id}, f'alerts_{base}_{job_id}',
                            ['alertId', 'status', 'assigneeId', 'version', 'summary'])
@@ -133,5 +133,4 @@ def main():
 
 
 if __name__ == '__main__':
-    from review_ui import main as review_main
-    review_main()
+    main()

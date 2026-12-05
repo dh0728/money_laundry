@@ -1,5 +1,17 @@
-"""Run-ownership fence and stage checkpoint shared by the INFERENCE, SCORES and ALERTS stages."""
+"""Run-ownership fence and stage checkpoint shared by the INFERENCE, SCORES, ALERTS and ALERT_TYPES stages."""
 from common.frozen_input import StaleExecution
+
+# Stage that owns each model task: the binary model runs in 모델 추론, the Alert type model in
+# Alert 유형 판정 after Alert 구성.
+MODEL_STAGES = {'BINARY': 'INFERENCE', 'ALERT_TYPE': 'ALERT_TYPES'}
+
+
+def model_stage(kind):
+    try:
+        return MODEL_STAGES[kind]
+    except KeyError:
+        from common.worker_transport import ProtocolError
+        raise ProtocolError('Unsupported model kind') from None
 
 
 def lock_stage(connection, execution, stage='INFERENCE'):
@@ -13,15 +25,6 @@ def lock_stage(connection, execution, stage='INFERENCE'):
     if row != (execution.execution_id, 'RUNNING', stage, execution.run_id, 'READY') and row != (
             execution.execution_id, 'RUNNING', stage, execution.run_id, 'ACTIVE'):
         raise StaleExecution('Worker owner is no longer current')
-    blocked = connection.execute('''
-        WITH RECURSIVE predecessors(run_id) AS (
-          SELECT replaces_run_id FROM analysis.run_replacements WHERE run_id=%s
-          UNION SELECT x.replaces_run_id FROM analysis.run_replacements x JOIN predecessors p ON x.run_id=p.run_id)
-        SELECT EXISTS(SELECT 1 FROM analysis.model_requests m JOIN predecessors p USING(run_id)
-          WHERE m.status NOT IN ('STOPPED','ALREADY_FINISHED','BLOCKED'))
-        ''', (execution.run_id,)).fetchone()[0]
-    if blocked:
-        raise StaleExecution('Previous run has not stopped')
 
 
 def save_checkpoint(connection, execution, stage, artifact):

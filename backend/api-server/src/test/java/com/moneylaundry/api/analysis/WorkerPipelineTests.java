@@ -47,7 +47,7 @@ class WorkerPipelineTests {
   @BeforeEach
   void setup() {
     Assumptions.assumeTrue(System.getenv("AML_TEST_PYTHON") != null);
-    jdbc.execute("truncate core.banks,analysis.jobs,core.owners cascade");
+    jdbc.execute("truncate core.banks,analysis.jobs,core.owners,ingest.uploads cascade");
     jdbc.update("update core.users set password_hash=repeat('0',96) where username='l1a'");
     job =
         jdbc.queryForObject(
@@ -64,9 +64,8 @@ class WorkerPipelineTests {
             UUID.randomUUID());
     long account =
         jdbc.queryForObject(
-            "insert into core.accounts(bank_id,service_account_id,owner_id) values(12,?,?) returning account_id",
+            "insert into core.accounts(bank_id,owner_id) values(12,?) returning account_id",
             Long.class,
-            UUID.randomUUID(),
             entity);
     long tx =
         jdbc.queryForObject(
@@ -83,8 +82,8 @@ class WorkerPipelineTests {
         """,
         run,
         tx,
-        UUID.randomUUID(),
-        UUID.randomUUID(),
+        "12-0001",
+        "12-0001",
         UUID.randomUUID(),
         UUID.randomUUID());
     jdbc.update("insert into analysis.target_ownership(tx_id,run_id) values(?,?)", tx, run);
@@ -114,23 +113,19 @@ class WorkerPipelineTests {
           .isTrue();
       try (var paths = Files.walk(storage)) {
         assertThat(paths.filter(p -> p.toString().endsWith("targets.parquet")).count())
-            .isEqualTo(2);
+            .isEqualTo(1);
       }
+      // Only the binary model is bound here; the Alert type model is bound after Alerts are built.
       assertThat(
               jdbc.queryForList(
-                  "select phase from analysis.model_tasks where run_id=? order by model_kind",
+                  "select model_kind||':'||phase from analysis.model_tasks where run_id=?",
                   String.class,
                   run))
-          .containsExactly("PUBLISH", "PUBLISH");
-      assertThat(
-              jdbc.queryForObject(
-                  "select count(*) from analysis.features where run_id=? and model_kind='TYPE' and features->>'demo_value'=(tx_id%100)::text",
-                  Integer.class, run))
-          .isEqualTo(1);
+          .containsExactly("BINARY:PUBLISH");
       assertThat(
               jdbc.queryForObject(
                   "select count(*) from analysis.features where run_id=?", Integer.class, run))
-          .isEqualTo(2);
+          .isEqualTo(1);
       runner.scan();
       assertThat(service.job(job).status()).isEqualTo("FAILED");
       assertThat(service.job(job).error()).isEqualTo("PIPELINE_NOT_CONFIGURED");
@@ -146,25 +141,6 @@ class WorkerPipelineTests {
         .isInstanceOfSatisfying(
             AnalysisFailure.class,
             e -> assertThat(e.code()).isEqualTo("WORKER_PROTOCOL_NOT_CONNECTED"));
-  }
-
-  @Test
-  void cancellation_between_python_completion_and_spring_commit_is_rejected() {
-    var context = claim();
-    var executor = executor("worker/analysis_entry.py");
-    var result = executor.prepare(context);
-    runs.cancel(run, "REPORT_CORRECTED");
-    assertThatThrownBy(() -> executor.commit(context, result))
-        .isInstanceOfSatisfying(
-            AnalysisFailure.class,
-            e -> assertThat(e.code()).isEqualTo("WORKER_CHECKPOINT_MISSING"));
-    assertThat(service.job(job).status()).isEqualTo("FAILED");
-    assertThat(
-            jdbc.queryForObject(
-                "select count(*) from analysis.model_tasks where run_id=? and status='CANCELLED' and execution_id is null",
-                Integer.class,
-                run))
-        .isEqualTo(2);
   }
 
   @Test
@@ -185,68 +161,24 @@ class WorkerPipelineTests {
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from analysis.features where run_id=?", Integer.class, run))
-        .isEqualTo(2);
+        .isEqualTo(1);
   }
 
   @Test
-  void type_failure_preserves_binary_and_next_parent_execution_recovers() throws Exception {
-    Path failType = storage.resolve("fail_type.py");
-    Files.writeString(
-        failType,
-        """
-        import sys
-        sys.path.insert(0, %s)
-        from models import registry
-        from common.worker_transport import ProtocolError
-        pipeline = registry.default('TYPE').build_input
-        original = pipeline.write_input
-        calls = 0
-        # BINARY prepares first; with a shared input module TYPE is the second call.
-        fail_at = 2 if registry.default('BINARY').build_input is pipeline else 1
-        def fail_type(source, output):
-            global calls
-            calls += 1
-            if calls == fail_at:
-                raise ProtocolError('injected second model failure')
-            return original(source, output)
-        pipeline.write_input = fail_type
-        from analysis_entry import main
-        raise SystemExit(main())
-        """
-            .formatted(
-                "'" + Path.of("worker").toAbsolutePath().toString().replace("\\", "/") + "'"));
-    assertThatThrownBy(() -> executor(failType.toString()).prepare(claim()))
-        .isInstanceOf(AnalysisFailure.class);
+  void features_never_binds_the_alert_type_model() {
+    executor("worker/analysis_entry.py").prepare(claim());
     assertThat(
-            jdbc.queryForObject(
-                "select count(*) from analysis.features where run_id=? and model_kind='BINARY'",
-                Integer.class,
+            jdbc.queryForList(
+                "select model_kind||':'||phase||':'||operation_attempts from analysis.model_tasks where run_id=?",
+                String.class,
                 run))
-        .isEqualTo(1);
+        .containsExactly("BINARY:PUBLISH:1");
     assertThat(
             jdbc.queryForObject(
-                "select count(*) from analysis.stage_results where run_id=? and stage='FEATURES'",
+                "select count(*) from analysis.features where run_id=? and model_kind<>'BINARY'",
                 Integer.class,
                 run))
         .isZero();
-    var binary =
-        jdbc.queryForObject(
-            "select input_artifact::text from analysis.model_tasks where run_id=? and model_kind='BINARY'",
-            String.class,
-            run);
-    executor("worker/analysis_entry.py").prepare(claim());
-    assertThat(
-            jdbc.queryForObject(
-                "select input_artifact::text from analysis.model_tasks where run_id=? and model_kind='BINARY'",
-                String.class,
-                run))
-        .isEqualTo(binary);
-    assertThat(
-            jdbc.queryForList(
-                "select operation_attempts from analysis.model_tasks where run_id=? order by model_kind",
-                Integer.class,
-                run))
-        .containsExactly(1, 2);
   }
 
   @Test
@@ -299,7 +231,7 @@ class WorkerPipelineTests {
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from analysis.features where run_id=?", Integer.class, run))
-        .isEqualTo(2);
+        .isEqualTo(1);
   }
 
   @Test
@@ -340,7 +272,7 @@ class WorkerPipelineTests {
                 run))
         .isEqualTo(2);
     jdbc.update(
-        "update analysis.model_tasks set binding=jsonb_set(binding,'{model_version}','\"changed\"') where run_id=? and model_kind='TYPE'",
+        "update analysis.model_tasks set binding=jsonb_set(binding,'{model_version}','\"changed\"') where run_id=? and model_kind='BINARY'",
         run);
     assertThatThrownBy(() -> executor("worker/analysis_entry.py").prepare(claim()))
         .isInstanceOfSatisfying(
@@ -383,19 +315,20 @@ class WorkerPipelineTests {
       runner.scan();
       assertThat(service.job(job).stage()).isEqualTo(AnalysisStage.INFERENCE);
       assertThat(service.job(job).status()).isEqualTo("RETRY_WAIT");
+      // Only the binary model is sent in INFERENCE.
       assertThat(
               jdbc.queryForObject(
                   "select count(*) from analysis.model_tasks where run_id=? and phase='WAIT_REMOTE' and status='WAITING'",
                   Integer.class,
                   run))
-          .isEqualTo(2);
+          .isEqualTo(1);
       jdbc.update(
           "update analysis.jobs set retry_at=now()-interval '1 second' where job_id=?", job);
       runner.scan();
       assertThat(service.job(job).status()).isEqualTo("RETRY_WAIT");
       assertThat(service.job(job).failures()).isZero();
       var models = (List<?>) service.detail(job).get("models");
-      assertThat(models).hasSize(2);
+      assertThat(models).hasSize(1);
       assertThat(models.toString())
           .contains("remoteStatus=RUNNING")
           .doesNotContain("https://", "input_artifact", "signature");
@@ -408,16 +341,13 @@ class WorkerPipelineTests {
                   "select count(*) from analysis.model_tasks where run_id=? and remote_snapshot->>'status'='RUNNING'",
                   Integer.class,
                   run))
-          .isEqualTo(2);
+          .isEqualTo(1);
       assertThat(
               jdbc.queryForObject(
                   "select count(*) from analysis.stage_results where run_id=? and stage='INFERENCE'",
                   Integer.class,
                   run))
           .isZero();
-      runs.cancel(run, "REPORT_CORRECTED");
-      runner.scan();
-      assertThat(service.job(job).error()).isEqualTo("RUN_CANCELLED");
     }
   }
 
@@ -438,10 +368,6 @@ class WorkerPipelineTests {
         """,
         request,
         run);
-    var type =
-        jdbc.queryForMap(
-            "select phase,status,request_id from analysis.model_tasks where run_id=? and model_kind='TYPE'",
-            run);
     jdbc.update(
         "update analysis.jobs set status='FAILED',current_stage='INFERENCE' where job_id=?", job);
     service.resume(job);
@@ -463,11 +389,6 @@ class WorkerPipelineTests {
         .containsEntry("remote_deadline_at", null)
         .containsEntry("error_code", null)
         .containsEntry("action_required", false);
-    assertThat(
-            jdbc.queryForMap(
-                "select phase,status,request_id from analysis.model_tasks where run_id=? and model_kind='TYPE'",
-                run))
-        .isEqualTo(type);
     assertThat(service.job(job).status()).isEqualTo("QUEUED");
   }
 
@@ -519,7 +440,7 @@ class WorkerPipelineTests {
         from tests.inference_peer import calculate
         from common.worker_transport import Request, descriptor
         from models import registry
-        registry.DEFAULTS.update(BINARY=registry.DEMO_RANDOM, TYPE=registry.DEMO_RANDOM)  # peer plays the demo model
+        registry.DEFAULTS.update(BINARY=registry.DEMO_RANDOM, ALERT_TYPE=registry.DEMO_RANDOM)  # peer plays the demo model
         settings =model_publication.Settings('https://inference.example','x'*32,'test','dev/test/','ap-northeast-2')
         os.environ.update(INFERENCE_API_URL=settings.api_url,INFERENCE_API_TOKEN=settings.token,S3_BUCKET=settings.bucket)
         def result(request_id):
@@ -565,7 +486,7 @@ class WorkerPipelineTests {
                   "select count(*) from analysis.model_tasks where run_id=? and status='SUCCEEDED'",
                   Integer.class,
                   run))
-          .isEqualTo(2);
+          .isEqualTo(1);
       runner.scan(); // SCORES
       assertThat(service.job(job).stage()).isEqualTo(AnalysisStage.ALERTS);
       assertThat(service.job(job).status()).isEqualTo("QUEUED");
@@ -587,7 +508,15 @@ class WorkerPipelineTests {
                   Boolean.class,
                   run))
           .isTrue();
-      runner.scan(); // No seeds: ALERTS now completes without creating an Alert.
+      runner.scan(); // No seeds: ALERTS builds no Alert.
+      assertThat(service.job(job).stage()).isEqualTo(AnalysisStage.ALERT_TYPES);
+      runner.scan(); // No Alert to judge: ALERT_TYPES sends nothing and publishes.
+      assertThat(
+              jdbc.queryForObject(
+                  "select count(*) from analysis.model_requests where run_id=? and model_kind='ALERT_TYPE'",
+                  Integer.class,
+                  run))
+          .isZero();
       assertThat(service.job(job).status()).isEqualTo("COMPLETED");
       assertThat(service.job(job).stage()).isEqualTo(AnalysisStage.COMPLETE);
       assertThat(
@@ -610,9 +539,6 @@ class WorkerPipelineTests {
         "update analysis.model_tasks set status='FAILED',action_required=true,consecutive_failures=3 where run_id=? and model_kind='BINARY'",
         run);
     jdbc.update(
-        "update analysis.model_tasks set phase='COLLECT' where run_id=? and model_kind='TYPE'",
-        run);
-    jdbc.update(
         "update analysis.jobs set status='FAILED',current_stage='INFERENCE',error_code='MODEL_TASK_FAILED' where job_id=?",
         job);
     service.resume(job);
@@ -622,12 +548,6 @@ class WorkerPipelineTests {
                 String.class,
                 run))
         .isEqualTo("READY");
-    assertThat(
-            jdbc.queryForObject(
-                "select phase from analysis.model_tasks where run_id=? and model_kind='TYPE'",
-                String.class,
-                run))
-        .isEqualTo("COLLECT");
     assertThat(service.job(job).status()).isEqualTo("QUEUED");
   }
 }

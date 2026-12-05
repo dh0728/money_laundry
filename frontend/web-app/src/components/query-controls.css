@@ -1,0 +1,489 @@
+.context-query-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--aml-space-6);
+  min-inline-size: 0;
+}
+.contextual-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--header-inset);
+  inline-size: max-content;
+  max-inline-size: 100%;
+}
+.contextual-header > .screen-navigation { position: relative; z-index: var(--layer-local-overlay); flex: none }
+.screen-query-area { display: grid; min-inline-size: 0; container: screen-query / inline-size }
+.screen-query-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--aml-space-6);
+  min-inline-size: 0;
+}
+.screen-query-tags {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.screen-query-area:not(:has(.context-query-tools:not([hidden]), .active-query-tags)),
+.screen-query-tags:not(:has(.active-query-tags)),
+.screen-query-editor { display: none }
+.query-control {
+  display: flex;
+  flex: none;
+  inline-size: var(--query-control-size, var(--header-control-size));
+  block-size: var(--query-control-size, var(--header-control-size));
+}
+.query-control:has(.query-trigger[hidden]) { display: none }
+/* 조회 도구는 화면 맨 위 줄(.screen-query-row)에 붙는다. 처음 만들어 두는 자리(#workspace-query-dock)는 보이지 않는다. */
+#workspace-query-dock { display: none }
+.screen-query-row > .query-bar {
+  flex: 1 1 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: var(--aml-space-6);
+}
+/* 검색·기간·필터는 한 줄로 두고(검색창이 줄어든다), 정렬·다운로드는 남는 자리 오른쪽 끝에 둔다. 좁으면 오른쪽 묶음만 다음 줄로 간다. */
+:is(.query-bar-main, .query-bar-side) {
+  display: flex;
+  align-items: center;
+  gap: var(--aml-space-6);
+  min-inline-size: 0;
+}
+.query-bar-main { flex: 1 1 auto }
+.query-bar-side { flex: none; margin-inline-start: auto }
+.query-bar .query-control { flex: none; inline-size: auto; align-items: center }
+.query-bar .query-control > .query-bar-trigger {
+  display: inline-flex;
+  align-items: center;
+  inline-size: auto;
+  gap: var(--aml-space-6);
+  padding-inline: var(--aml-space-12);
+  white-space: nowrap;
+}
+/* 기간과 지우기(×)는 구분선이 있는 한 칩으로 붙인다. */
+.query-bar .query-control:has(> .query-clear:not([hidden])) > .query-bar-trigger {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.query-bar .query-control > .query-clear {
+  inline-size: var(--header-control-size);
+  block-size: var(--header-control-size);
+  border-inline-start: var(--aml-stroke-control) solid var(--divider);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.query-count {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: var(--aml-space-20);
+  block-size: var(--aml-space-20);
+  padding-inline: var(--aml-space-4);
+  border-radius: var(--aml-radius-full);
+  background-color: var(--status-info-accent);
+  color: var(--inverse-text);
+  font-size: var(--aml-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+.query-count[hidden] { display: none }
+/* 검색창은 헤더 검색과 같은 공용 SearchField(compact)이고 높이만 도구 버튼에 맞춘다. */
+.query-bar .query-search {
+  flex: 0 1 calc(var(--header-control-size) * 8);
+  min-inline-size: calc(var(--header-control-size) * 4);
+}
+.query-bar .query-search[hidden] { display: none }
+/* 대시보드 기준일: [‹ 날짜 · 받은 시각 ›] 한 칩. 높이는 옆의 도구 버튼과 같다. */
+.query-date {
+  display: flex;
+  align-items: center;
+  gap: var(--aml-space-6);
+  min-inline-size: 0;
+}
+.query-date[hidden] { display: none }
+.query-date-stepper {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  block-size: var(--header-control-size);
+  border-radius: var(--aml-radius-full);
+  white-space: nowrap;
+}
+.query-date-step {
+  inline-size: var(--header-control-size);
+  block-size: var(--header-control-size);
+}
+.query-date .query-date-step:disabled { color: var(--disabled-text) }
+.query-date-reading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--aml-space-6);
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+.query-date-reading > time { font-weight: var(--aml-type-body-strong-weight) }
+.query-date-note {
+  overflow: hidden;
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+  text-overflow: ellipsis;
+}
+.query-date-note:empty { display: none }
+.query-date > [data-query-date-today] {
+  flex: none;
+  inline-size: max-content;
+  block-size: var(--header-control-size);
+  padding-inline: var(--aml-space-12);
+  white-space: nowrap;
+}
+/* 기준일은 줄 한가운데에 둔다. [오늘로 이동]은 칩 오른쪽에 띄워 붙여서 나타나도 칩이 밀리지 않는다. 줄이 좁으면 왼쪽 정렬로 돌아간다. */
+@container screen-query (width >= 44rem) {
+  .screen-query-row > .query-bar:not([hidden]):has(.query-date:not([hidden])) {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+  }
+  .query-bar:has(.query-date:not([hidden])) > .query-bar-main { grid-column: 2 }
+  .query-bar:has(.query-date:not([hidden])) > .query-bar-side { grid-column: 3; justify-self: end }
+  .query-date { position: relative }
+  .query-date > [data-query-date-today] {
+    position: absolute;
+    inset-inline-start: calc(100% + var(--aml-space-6));
+  }
+}
+.query-bar .query-search > .search-field { --search-field-size: var(--header-control-size) }
+.screen-layout:has(.dashboard-work-details > [data-dashboard-section-content][inert]) {
+  padding-block-end: calc(var(--workspace-footer-inset) + 4 * var(--header-control-size) + 5 * var(--aml-space-4));
+}
+.query-trigger > .icon { pointer-events: none }
+.query-control > .query-trigger {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: 100%;
+  padding-inline: 0;
+}
+/* 조건을 적용한 버튼은 검게 칠하지 않고 옅은 파란 면과 파란 아이콘으로 알린다. 붙어 있는 ×도 같은 면이다. */
+.query-control:has(> .query-trigger[data-query-applied]) {
+  --query-applied-face: color-mix(in srgb, var(--status-info-accent) var(--query-applied-tint), var(--glass-control-solid));
+  --query-applied-hover: color-mix(in srgb, var(--status-info-accent) var(--query-applied-hover-tint), var(--glass-control-solid));
+}
+.query-trigger[data-button-surface][data-query-applied]:not([aria-expanded="true"]),
+.query-control:has(> .query-trigger[data-query-applied]:not([aria-expanded="true"])) > .query-clear {
+  --button-hover-bg: var(--query-applied-hover);
+  --button-active-bg: var(--query-applied-hover);
+  background-color: var(--query-applied-face);
+  /* 떠 있는 버튼의 흰 광택과 안쪽 테두리 그림자는 색이 있는 면 위에서 얼룩처럼 보여서 뺀다. 면은 고르게 칠한다. */
+  background-image: none;
+  box-shadow: var(--button-depth, var(--floating-shadow));
+}
+.query-trigger[data-button-surface][data-query-applied]:not([aria-expanded="true"], :disabled):hover,
+.query-control:has(> .query-trigger[data-query-applied]:not([aria-expanded="true"])) > .query-clear:hover {
+  background-color: var(--query-applied-hover);
+}
+.query-trigger[data-query-applied] { font-weight: var(--aml-type-body-strong-weight) }
+.query-trigger[data-query-applied] > .icon { color: var(--status-info-accent) }
+.query-trigger-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-block-size: calc(var(--aml-panel-control-size) + 2 * var(--query-action-inset));
+  justify-content: space-between;
+}
+.query-popover-label { padding-inline: var(--aml-panel-text-inset) }
+/* 적용 버튼은 팝업 맨 아래 줄에 글자 버튼으로 둔다. 얇은 선으로 내용과 나눈다. */
+.query-actions:empty { display: none }
+.query-actions {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: var(--aml-space-8);
+  border-block-start: var(--aml-stroke-divider) solid var(--divider);
+}
+.query-actions .query-apply {
+  min-inline-size: calc(var(--aml-space-64) + var(--aml-space-8));
+  min-block-size: var(--aml-size-control-compact);
+  padding-inline: var(--aml-space-16);
+}
+
+.query-tool-popover.glass {
+  --query-action-inset: calc(var(--aml-panel-inset) - var(--aml-stroke-control));
+  --query-width: calc(var(--aml-space-64) * 4);
+  position: fixed;
+  inset: var(--query-placement-top, auto) auto var(--query-placement-bottom, auto) var(--query-placement-left, auto);
+  margin: 0;
+  box-sizing: border-box;
+  width: var(--query-expanded-width, var(--query-width));
+  max-height: var(--query-placement-max-height, none);
+  padding: 0;
+  border: var(--aml-stroke-control) solid var(--glass-shell-edge);
+  border-radius: var(--aml-radius-panel);
+  color: var(--text);
+  background-color: var(--glass-shell-face);
+  box-shadow: var(--shadow-overlay);
+  container-type: inline-size;
+  pointer-events: auto;
+  overflow: clip;
+}
+.query-tool-popover[data-tool="period"] {
+  --query-width: calc(var(--aml-space-64) * 7 - var(--aml-stroke-divider));
+}
+.query-tool-popover:has(.query-calendar-options) { overflow: visible }
+.query-tool-popover[data-tool="download"] {
+  --query-width: calc(var(--aml-size-sidebar) + var(--aml-space-64) - var(--aml-space-4));
+}
+.query-tool-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+  animation: query-popover-expand var(--aml-motion-drawer-duration) var(--aml-motion-drawer-ease) backwards;
+}
+@keyframes query-popover-expand {
+  from { translate: 0 var(--aml-space-4) }
+}
+[data-reduced-motion="true"] .query-tool-popover:popover-open { animation: none }
+@media (prefers-reduced-motion: reduce) {
+  .query-tool-popover:popover-open { animation: none }
+}
+.query-tool-popover > .query-content { min-block-size: 0; overflow: auto }
+
+.spring-check.aml-density-check {
+  gap: var(--workspace-gap);
+  min-block-size: var(--aml-size-control-compact);
+  font-size: var(--aml-type-label-size);
+}
+.aml-density-check .spring-check__press {
+  inline-size: var(--ui-icon-size);
+  block-size: var(--ui-icon-size);
+  border-radius: var(--aml-radius-small);
+}
+.aml-density-radio .jelly-radio__skin {
+  height: var(--aml-size-control-compact);
+  font-size: var(--aml-type-label-size);
+}
+
+.query-popover-body {
+  padding: var(--aml-space-8);
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--aml-space-4);
+}
+.query-menu-row, .query-filter-group, .query-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--aml-space-8);
+  min-block-size: var(--aml-size-control-compact);
+  min-inline-size: 0;
+  padding: var(--aml-space-4) var(--aml-space-6);
+  text-align: start;
+}
+.query-menu-row:disabled { opacity: var(--aml-opacity-disabled) }
+.query-menu-detail {
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.query-menu-row > span:first-of-type { flex: 1 0 auto }
+.query-filter-group { inline-size: 100% }
+.query-filter-group > .icon:last-child { margin-inline-start: auto }
+.query-filter-group[aria-expanded="true"] > .icon:last-child { transform: rotate(var(--query-section-open-rotation)) }
+.query-filter-values { padding: var(--aml-space-4) 0 var(--aml-space-8) var(--aml-space-12) }
+.query-choice-group, .query-filter-values-group {
+  display: grid;
+  gap: var(--aml-space-2);
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.query-filter-values-group > .spring-check { min-block-size: var(--aml-size-control-compact) }
+/* 정렬 방향은 기준 아래에 얇은 선으로 나눠 둔다. */
+.query-choice-group.query-sort-direction {
+  margin-block-start: var(--aml-space-4);
+  padding-block-start: var(--aml-space-8);
+  border-block-start: var(--aml-stroke-divider) solid var(--divider);
+}
+.query-choice:has(input:checked) > .query-menu-detail { color: inherit }
+.query-choice {
+  border-radius: var(--aml-radius-control);
+  cursor: pointer;
+}
+.query-choice:hover { background: var(--hover) }
+.query-choice:has(input:checked) {
+  background: var(--selection-surface);
+  color: var(--selection-ink);
+}
+.query-choice:has(input:focus-visible) {
+  outline: var(--aml-stroke-focus) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--aml-stroke-focus));
+}
+.query-choice:has(input:checked:focus-visible) { outline-color: var(--selection-ink) }
+.query-choice input {
+  appearance: none;
+  flex: none;
+  inline-size: var(--ui-icon-size);
+  block-size: var(--ui-icon-size);
+  margin: 0;
+  border: var(--aml-stroke-control) solid var(--aml-border-control);
+  background: var(--information-panel-surface);
+  border-radius: var(--aml-radius-full);
+}
+.query-choice input:checked {
+  border: var(--aml-stroke-control) solid var(--selection-ink);
+  background: radial-gradient(circle, var(--selection-ink) 0 var(--query-radio-center-stop), transparent var(--query-radio-edge-stop));
+}
+.query-reset {
+  justify-self: start;
+  min-block-size: var(--aml-size-control-compact);
+  color: var(--muted-text);
+}
+
+.query-period-body {
+  display: grid;
+  grid-template-columns: calc(var(--aml-space-64) * 2) minmax(0, 1fr);
+}
+.query-period-presets {
+  align-content: start;
+  padding: var(--aml-space-8);
+  border-inline-end: var(--aml-stroke-divider) solid var(--divider);
+}
+.query-period-presets .query-choice {
+  position: relative;
+  justify-content: center;
+  text-align: center;
+}
+.query-period-presets .query-choice:has(input:checked) {
+  background: var(--brand-control-surface);
+  color: var(--brand-control-ink);
+  outline-color: var(--brand-control-ink);
+}
+.query-period-presets .query-choice input {
+  position: absolute;
+  inline-size: var(--aml-space-1);
+  block-size: var(--aml-space-1);
+  opacity: 0;
+}
+.query-period-calendar {
+  container-type: inline-size;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  min-inline-size: 0;
+  padding: var(--aml-space-12);
+}
+.query-tool-popover .rdp-root {
+  --rdp-accent-color: var(--selection-surface);
+  --rdp-accent-background-color: transparent;
+  --rdp-range_start-background: transparent;
+  --rdp-range_end-background: transparent;
+  --rdp-range_middle-background-color: transparent;
+  --rdp-range_middle-color: var(--brand-accent-ink);
+  --rdp-range_start-color: var(--brand-control-ink);
+  --rdp-range_end-color: var(--brand-control-ink);
+  --rdp-range_start-date-background-color: var(--brand-control-surface);
+  --rdp-range_end-date-background-color: var(--brand-control-surface);
+  --rdp-selected-border: var(--aml-stroke-control) solid transparent;
+  --rdp-day-size: min(calc(var(--query-calendar-width-share) / 7),
+    clamp(var(--aml-space-20), var(--query-calendar-day-viewport-size), var(--aml-size-control-comfortable)));
+  --rdp-day-width: var(--rdp-day-size);
+  --rdp-day-height: var(--rdp-day-size);
+  --rdp-day_button-width: calc(var(--rdp-day-width) - var(--aml-stroke-control));
+  --rdp-day_button-height: calc(var(--rdp-day-height) - var(--aml-stroke-control));
+  --rdp-day_button-border-radius: var(--aml-radius-full);
+  --rdp-nav-height: var(--aml-size-control-compact);
+  --rdp-nav_button-width: var(--aml-size-control-compact);
+  --rdp-nav_button-height: var(--aml-size-control-compact);
+  --rdp-weekday-padding: var(--aml-space-6) 0 var(--aml-space-2);
+}
+.query-tool-popover .rdp-day { padding: 0 }
+.query-tool-popover [data-complete-range] .rdp-day:is(.rdp-range_start:not(.rdp-range_end), .rdp-range_middle, .rdp-range_end:not(.rdp-range_start)) {
+  background: var(--brand-accent-tint);
+}
+.query-tool-popover [data-complete-range] .rdp-day:is(.rdp-range_start, .rdp-range_middle, .rdp-range_end):first-child,
+.query-tool-popover [data-complete-range] .rdp-range_start {
+  border-start-start-radius: var(--aml-radius-full);
+  border-end-start-radius: var(--aml-radius-full);
+}
+.query-tool-popover [data-complete-range] .rdp-day:is(.rdp-range_start, .rdp-range_middle, .rdp-range_end):last-child,
+.query-tool-popover [data-complete-range] .rdp-range_end {
+  border-start-end-radius: var(--aml-radius-full);
+  border-end-end-radius: var(--aml-radius-full);
+}
+.query-tool-popover .rdp-day.rdp-selected:not(.rdp-range_middle) .rdp-day_button {
+  inline-size: var(--rdp-day-size);
+  block-size: var(--rdp-day-size);
+  border-radius: 50%;
+  color: var(--brand-control-ink);
+  background: var(--brand-control-surface);
+}
+.query-tool-popover .rdp-month_caption {
+  font-size: var(--aml-type-section-title-size);
+  font-weight: var(--aml-type-body-weight);
+}
+.query-tool-popover .rdp-month_grid {
+  margin-block-start: var(--aml-space-8);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.query-tool-popover .query-calendar-select {
+  gap: var(--aml-space-4);
+  block-size: var(--rdp-nav-height);
+  padding-inline: var(--aml-space-6);
+}
+.query-calendar-options {
+  max-block-size: min(var(--radix-select-content-available-height), calc(var(--aml-size-control-compact) * 8));
+}
+[data-reduced-motion="true"] .query-calendar-options { animation: none }
+@media (prefers-reduced-motion: reduce) {
+  .query-calendar-options { animation: none }
+}
+.query-tool-popover :is(.rdp-button_previous, .rdp-button_next) {
+  border-radius: var(--aml-radius-control);
+  background: var(--information-panel-surface);
+}
+.aml-calendar-chevron {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--ui-icon-size);
+  block-size: var(--ui-icon-size);
+}
+.query-tool-popover .rdp-selected { font-size: inherit }
+.query-tool-popover :is(.rdp-day_button, .rdp-button_previous, .rdp-button_next):focus-visible {
+  outline: var(--aml-stroke-focus) solid var(--focus-ring);
+  outline-offset: calc(-1 * var(--aml-stroke-focus));
+}
+.query-tool-popover .rdp-day.rdp-selected:not(.rdp-range_middle) .rdp-day_button:focus-visible { outline-color: var(--brand-control-ink) }
+.query-period-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  justify-self: stretch;
+  gap: var(--aml-space-4) var(--aml-space-8);
+  margin-block-start: var(--aml-space-8);
+}
+.query-period-selection {
+  margin: 0;
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 420px) {
+  .query-period-body { grid-template-columns: minmax(0, 1fr) }
+  .query-period-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-inline-end: 0;
+    border-block-end: var(--aml-stroke-divider) solid var(--divider);
+  }
+  .query-period-presets .query-choice { font-size: var(--aml-type-caption-size); padding-inline: var(--aml-space-4) }
+}
+.query-popover-note {
+  margin: 0;
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+  line-height: var(--aml-type-caption-lineHeight);
+}

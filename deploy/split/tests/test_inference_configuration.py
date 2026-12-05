@@ -144,15 +144,19 @@ class ProductionDemoInferenceTests(unittest.TestCase):
             layout="split", role="backend", account_id=ACCOUNT, prod_worker_mode="demo",
             prod_inference_url="https://gpu.example:31575/prod"))
         self.engine = deploy.Deployment("backend", "prod", ACCOUNT, root=self.root, runner=FakeRunner())
-        values = {"presentation/enabled": "false", "inference/token": "prod-" + "c" * 32}
+        values = {"presentation/enabled": "false", "inference/token": "prod-" + "c" * 32,
+                  "ai/anthropic-api-key": "prod-ai-test-only"}
         self.engine.parameter = lambda name: values.get(name, "test-only")
 
-    def test_demo_requires_the_kubesphere_ca(self):
-        with self.assertRaisesRegex(deploy.DeploymentError, "public CA"):
+    def test_demo_requires_the_naver_ca(self):
+        kubesphere = self.root / "certs/inference/kubesphere/ca.crt"
+        kubesphere.parent.mkdir(parents=True)
+        kubesphere.write_bytes(b"synthetic-public-ca")
+        with self.assertRaisesRegex(deploy.DeploymentError, "Naver inference public CA"):
             self.engine.runtime(NEW)
 
-    def test_demo_passes_url_token_and_ca_and_uses_the_overlay(self):
-        ca = self.root / "certs/inference/kubesphere/ca.crt"
+    def test_demo_passes_url_token_ca_and_ai_key_and_uses_the_overlay(self):
+        ca = self.root / "certs/inference/naver/ca.crt"
         ca.parent.mkdir(parents=True)
         ca.write_bytes(b"synthetic-public-ca")
         values = self.engine.runtime(NEW)
@@ -160,6 +164,7 @@ class ProductionDemoInferenceTests(unittest.TestCase):
         self.assertEqual(values["PROD_INFERENCE_API_URL"], "https://gpu.example:31575/prod")
         self.assertEqual(values["PROD_INFERENCE_API_TOKEN"], "prod-" + "c" * 32)
         self.assertEqual(values["PROD_INFERENCE_CA_HOST_FILE"], str(ca))
+        self.assertEqual(values["PROD_ANTHROPIC_API_KEY"], "prod-ai-test-only")
         release = self.root / "releases/prod" / NEW / "deploy/split/backend"
         release.mkdir(parents=True)
         (release / "compose.prod.blue.yaml").write_text("services: {}\n", encoding="utf-8")

@@ -144,9 +144,6 @@ public class AnalysisRunner implements AutoCloseable {
                   waitForIngest(id);
                   return null;
                 }
-                if (job.stage() == AnalysisStage.INFERENCE
-                    && runs.current(id) != null
-                    && !runs.canInfer(runs.current(id))) return null;
                 UUID token = UUID.randomUUID();
                 service.jdbc.update(
                     """
@@ -207,7 +204,7 @@ public class AnalysisRunner implements AutoCloseable {
     flush(item);
   }
 
-  /** Moves a WAIT_INGEST job to FAILED, RETRY_WAIT or the INTEGRATE stage; never executes it. */
+  /** Moves a WAIT_INGEST job to FAILED, RETRY_WAIT or the FREEZE_INPUT stage; never executes it. */
   private void waitForIngest(long id) {
     var states =
         service.jdbc.queryForList(
@@ -230,7 +227,7 @@ public class AnalysisRunner implements AutoCloseable {
       return;
     }
     service.jdbc.update(
-        "update analysis.jobs set status='QUEUED',current_stage='INTEGRATE',retry_at=null where job_id=?",
+        "update analysis.jobs set status='QUEUED',current_stage='FREEZE_INPUT',retry_at=null where job_id=?",
         id);
   }
 
@@ -261,7 +258,7 @@ public class AnalysisRunner implements AutoCloseable {
     try {
       service.tx.executeWithoutResult(
           status -> {
-            AnalysisRunService.integrationLock(service.jdbc);
+            AnalysisRunService.ingestLock(service.jdbc);
             service.jdbc.queryForList(
                 "select pg_advisory_xact_lock(?)", AnalysisService.RECEIPT_LOCK);
             service.jdbc.queryForList("select id from ops.business_clock where id for update");
@@ -328,25 +325,38 @@ public class AnalysisRunner implements AutoCloseable {
                       .toInstant();
               UUID run = runs.freeze(item.job.id(), cutoff);
               runs.refreshInputStatistics();
+              // FREEZE_INPUT stored the run's TARGET count with the run, in the same transaction.
               int count =
                   service.jdbc.queryForObject(
-                      "select count(*) from analysis.input_transactions where run_id=? and input_role='TARGET'",
+                      "select row_count from analysis.jobs where job_id=?",
                       Integer.class,
-                      run);
-              if (count == 0) {
-                if (service.jdbc.queryForObject(
-                    "select exists(select 1 from analysis.run_alert_origins where run_id=?) or exists(select 1 from analysis.run_scores where run_id=?)",
-                    Boolean.class,
-                    run,
-                    run)) {
+                      item.job.id());
+              boolean backfill =
+                  "BACKFILL"
+                      .equals(
+                          service.jdbc.queryForObject(
+                              "select completion_reason from analysis.jobs where job_id=?",
+                              String.class,
+                              item.job.id()));
+              if (count == 0 || backfill) {
+                if (!backfill
+                    && service.jdbc.queryForObject(
+                        "select exists(select 1 from analysis.run_alert_origins where run_id=?) or exists(select 1 from analysis.run_scores where run_id=?)",
+                        Boolean.class,
+                        run,
+                        run)) {
                   service.jdbc.update(
                       "update analysis.jobs set status='QUEUED',current_stage='ALERTS',row_count=0,suspicious_tx_count=0,execution_id=null,execution_owner=null,stage_attempt_count=0 where job_id=?",
                       item.job.id());
                   return;
                 }
+                // A completed run's TARGETs are never selected again; a backfill run's stay
+                // history (CONTEXT) for later analyses without ever being scored.
                 runs.complete(run);
                 service.jdbc.update(
-                    "update analysis.jobs set status='COMPLETED',current_stage='COMPLETE',completion_reason='EMPTY_INPUT',row_count=0,suspicious_tx_count=0,alert_count=0,finished_at=?,execution_id=null,execution_owner=null where job_id=?",
+                    "update analysis.jobs set status='COMPLETED',current_stage='COMPLETE',completion_reason=?,row_count=?,suspicious_tx_count=0,alert_count=0,finished_at=?,execution_id=null,execution_owner=null where job_id=?",
+                    backfill ? "BACKFILL" : "EMPTY_INPUT",
+                    count,
                     Timestamp.from(service.businessNow()),
                     item.job.id());
                 runs.refreshQueryStatistics();
@@ -360,10 +370,16 @@ public class AnalysisRunner implements AutoCloseable {
                 item.job.stage().name(),
                 item.job.executionId(),
                 item.result.artifact());
-            boolean complete = item.job.stage() == AnalysisStage.ALERTS;
+            // Alert 유형 판정이 끝나야 Alert 구성이 준비한 계획을 유형과 함께 공개하고 분석을 마친다.
+            boolean complete = item.job.stage() == AnalysisStage.ALERT_TYPES;
             if (complete && item.context.runId() != null) {
+              String plans =
+                  service.jdbc.queryForObject(
+                      "select artifact from analysis.stage_results where run_id=? and stage='ALERTS' and completed",
+                      String.class,
+                      item.context.runId());
               new com.moneylaundry.api.analysis.publish.AlertPublisher(service.jdbc)
-                  .publish(item.context.runId(), item.job.executionId(), item.result.artifact());
+                  .publish(item.context.runId(), item.job.executionId(), plans);
               runs.complete(item.context.runId());
             }
             service.jdbc.update(
@@ -389,32 +405,19 @@ public class AnalysisRunner implements AutoCloseable {
         service.tx.executeWithoutResult(
             s -> {
               service.lock(item.job.id());
-              if (service.owns(item.job))
+              if (service.owns(item.job)) {
+                // 공개 직전에 Alert 기준이 바뀌었다: Alert 구성부터 다시 하고, 새 계획의 유형을 다시 판정한다.
                 service.jdbc.update(
-                    "delete from analysis.stage_results where run_id=? and stage='ALERTS'",
+                    "delete from analysis.stage_results where run_id=? and stage in ('ALERTS','ALERT_TYPES')",
                     item.context.runId());
+                service.jdbc.update(
+                    "update analysis.jobs set current_stage='ALERTS' where job_id=? and current_stage='ALERT_TYPES'",
+                    item.job.id());
+              }
             });
         item.result = null;
         addFailure(item, "ALERT_BASELINE_CHANGED", AnalysisFailure.Kind.COMPUTATION);
-      } else if ("INPUT_REVISION_CHANGED".equals(failure.getMessage())) {
-        service.tx.executeWithoutResult(
-            status -> {
-              service.lock(item.job.id());
-              if (service.owns(item.job))
-                service.jdbc.update(
-                    "update analysis.jobs set status='QUEUED',current_stage='INTEGRATE',execution_id=null,execution_owner=null where job_id=?",
-                    item.job.id());
-            });
-        pending.remove(item.job.id());
-      } else
-        addFailure(
-            item,
-            "CUTOFF_SUPERSEDED".equals(failure.getMessage())
-                ? "CUTOFF_SUPERSEDED"
-                : "STAGE_EXECUTION_FAILED",
-            "CUTOFF_SUPERSEDED".equals(failure.getMessage())
-                ? AnalysisFailure.Kind.PERMANENT
-                : AnalysisFailure.Kind.COMPUTATION);
+      } else addFailure(item, "STAGE_EXECUTION_FAILED", AnalysisFailure.Kind.COMPUTATION);
     }
   }
 }

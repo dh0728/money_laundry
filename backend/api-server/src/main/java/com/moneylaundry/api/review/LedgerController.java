@@ -23,18 +23,29 @@ public class LedgerController {
       @RequestParam(required = false) LocalDate from,
       @RequestParam(required = false) LocalDate to,
       @RequestParam(required = false) UUID owner,
-      @RequestParam(required = false) UUID account,
+      @RequestParam(required = false) String account,
       @RequestParam(required = false) List<String> judgement,
       @RequestParam(required = false) List<String> payments,
       @RequestParam(required = false) String query,
       @RequestParam(required = false) List<String> directions,
+      @RequestParam(required = false) List<String> ownerTypes,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
     time.workbenchOnly();
     return ledger.query(
         kind,
         new LedgerQueryService.Filter(
-            from, to, owner, account, judgement, payments, page, size, query, directions));
+            from,
+            to,
+            owner,
+            account,
+            judgement,
+            payments,
+            page,
+            size,
+            query,
+            directions,
+            ownerTypes));
   }
 
   @GetMapping("/review/account-nodes")

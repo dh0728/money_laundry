@@ -1,0 +1,167 @@
+{
+ "model_version": "multi_fraudgt18_paper_epoch276_20261128",
+ "checkpoint": "multi_fraudgt18_epoch276.pt",
+ "checkpoint_sha256": "ed4db590e233ff88edf488875571a9e5e7a56dab8d910f250159dc9b91cb80cf",
+ "source": {
+  "run": "패턴전용_피처정리_20261119/fgt_paper/work/runs/p18_s42",
+  "file": "models/multi_fraudgt_format/best.pt",
+  "sha256": "aa42ddb7bedbd734fcb83ad839798a19364338e401c5ce2d893b4aa8193adb3a"
+ },
+ "architecture": {
+  "variant": "multi_fraudgt_format",
+  "hidden": 64,
+  "heads": 8,
+  "layers": 2,
+  "relations": [
+   "to",
+   "rev_to"
+  ],
+  "edge_dim": 33,
+  "port_columns_per_relation": 1,
+  "node_dim": 20,
+  "readout": "all_targets"
+ },
+ "graph": {
+  "fanout": [
+   50,
+   50
+  ],
+  "sampler": "PyG LinkNeighborLoader, 복원 없이 무작위, directional",
+  "context": "context_end 마감까지의 누적 그래프(대상 날짜 뒤 거래도 context_end 까지는 포함)",
+  "node_features": "context_end 마감 기준",
+  "batch_size": 2048,
+  "seed": 42
+ },
+ "edge_columns": [
+  "pair_prior_count",
+  "pair_gap_minutes",
+  "pair_count_1h",
+  "sender_gap_minutes",
+  "sender_count_1h",
+  "receiver_gap_minutes",
+  "receiver_count_1h",
+  "paid_currency_z",
+  "reverse_history_count",
+  "pair_age_at_day_start",
+  "same_known_country",
+  "both_countries_known",
+  "same_currency",
+  "is_self_transfer",
+  "format_ACH",
+  "format_Bitcoin",
+  "format_Cash",
+  "format_Cheque",
+  "format_Credit Card",
+  "format_Reinvestment",
+  "format_Wire",
+  "format_Unknown",
+  "minute_receiver_vs_prior_hour",
+  "src_day_ccy_flow_balance",
+  "dst_day_ccy_flow_balance",
+  "src_day_ccy_rate_vs_prior",
+  "dst_day_ccy_rate_vs_prior",
+  "src_prior_ccy_amount_vs_mean",
+  "dst_prior_ccy_amount_vs_mean",
+  "src_day_ccy_log_matching_in_amount",
+  "src_prior_ccy_amount_seen",
+  "dst_prior_ccy_amount_seen",
+  "pair_amount_seen_before_day"
+ ],
+ "output": "logit 하나, 확률 = sigmoid(logit)",
+ "thresholds": {
+  "default_probability": 0.5,
+  "validation_precision_90": {
+   "logit": -1.0198451280593872,
+   "probability": 0.26505756880786063,
+   "validation_recall": 0.9868711995577667
+  }
+ },
+ "training": {
+  "epochs_run": 284,
+  "schedule_epochs": 500,
+  "selected_epoch": 276,
+  "selection": "검증 표본 확률 0.5 기준 F1 최고(4에폭마다)",
+  "optimizer": "AdamW",
+  "base_lr": 0.001,
+  "warmup_epochs": 5,
+  "lr_schedule": "5에폭 올린 뒤 cosine",
+  "positive_weight": 6.0,
+  "seed_batch": 2048,
+  "batch_accumulation": 8,
+  "iterations_per_epoch": 256,
+  "seed": 42,
+  "code": "패턴전용_피처정리_20261119/fgt_paper (팀 FraudGT 코드 사본 + 18종 입력)"
+ },
+ "test": {
+  "기간": "Test 2022-10-14~10-31(패턴 양성 25,896건 + 정상 6% 표본, 가중치로 33,371,533건 복원, 무패턴 양성 제외)",
+  "ROC_AUC": 0.999992,
+  "PR_AUC": 0.9895,
+  "확률0.5": {
+   "정밀도": 0.9207,
+   "재현율": 0.9795,
+   "F1": 0.9492,
+   "놓친패턴": 531,
+   "오탐": 2183
+  },
+  "검증정밀도90임계값": {
+   "정밀도": 0.8962,
+   "재현율": 0.9893,
+   "오탐": 2967
+  }
+ },
+ "node_columns": [
+  "log_out_count",
+  "log_in_count",
+  "log_out_neighbors",
+  "log_in_neighbors",
+  "log_self_count",
+  "log_reciprocal_neighbors",
+  "mean_paid_currency_z",
+  "paid_outlier_fraction",
+  "log_currency_count",
+  "log_active_days",
+  "type_Corporation",
+  "type_Partnership",
+  "type_Sole Proprietorship",
+  "type_Individual",
+  "type_Country",
+  "type_Direct",
+  "log_entity_observed_accounts",
+  "log_entity_out_diversity",
+  "log_entity_in_diversity",
+  "ego"
+ ],
+ "node_kept": [
+  "log_out_neighbors",
+  "log_in_neighbors",
+  "log_reciprocal_neighbors",
+  "log_entity_observed_accounts",
+  "log_entity_out_diversity"
+ ],
+ "edge_numeric_kept": [
+  "pair_prior_count",
+  "pair_gap_minutes",
+  "receiver_gap_minutes",
+  "paid_currency_z",
+  "reverse_history_count",
+  "pair_age_at_day_start"
+ ],
+ "x7_float": [
+  "minute_receiver_vs_prior_hour",
+  "src_day_ccy_flow_balance",
+  "dst_day_ccy_flow_balance",
+  "src_day_ccy_rate_vs_prior",
+  "dst_day_ccy_rate_vs_prior",
+  "src_prior_ccy_amount_vs_mean",
+  "dst_prior_ccy_amount_vs_mean",
+  "src_day_ccy_log_matching_in_amount"
+ ],
+ "x7_bits": [
+  "src_prior_ccy_amount_seen",
+  "dst_prior_ccy_amount_seen",
+  "pair_amount_seen_before_day"
+ ],
+ "payment_format": "입력에서 뺌(0)",
+ "unmatched_positive": "학습·평가 대상에서 뺌(그래프에는 거래로 남음)",
+ "currency_scale": "assets/currency_scale.parquet"
+}

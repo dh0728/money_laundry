@@ -1,0 +1,339 @@
+.overview-top { display: grid; gap: var(--workspace-gap); min-inline-size: 0; align-items: stretch }
+.overview-top > * { min-inline-size: 0 }
+.overview-top > .overview-side { gap: var(--workspace-gap) }
+.overview-top p { margin-block: var(--aml-space-4) 0 }
+.overview-top .overview-flow-charts { margin-block: var(--workspace-gap) }
+.overview-top .overview-flow-charts .overview-horizontal-chart {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+.overview-top [data-overview-panel="flow"] > .semantic-tag { margin-block-start: var(--workspace-gap) }
+.overview-episode-relations h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--aml-space-8);
+  margin-block: var(--workspace-gap) 0;
+  font: inherit;
+  font-weight: var(--aml-type-body-strong-weight);
+}
+/* Alert 개요의 세 띠. 좁으면 한 줄에 한 칸씩 쌓고, 넓으면 12칸으로 나눈다(아래 container 규칙). */
+.overview-band { display: grid; gap: var(--workspace-gap); min-inline-size: 0; align-items: stretch; grid-template-columns: minmax(0, 1fr) }
+.overview-band > * { min-inline-size: 0; overflow-wrap: anywhere }
+.overview-band p { margin-block: var(--aml-space-4) 0 }
+.overview-band h3 {
+  margin: var(--workspace-gap) 0 0;
+  font: inherit;
+  font-weight: var(--aml-type-body-strong-weight);
+}
+.overview-band [data-overview-panel="flow"] > .semantic-tag { margin-block-start: var(--workspace-gap) }
+/* 모델 점수는 세 칸 중 한 칸이라 차트를 낮게 그린다. 노트북 화면에서도 첫 화면에 둘째 띠까지 들어온다. */
+.overview-band[data-overview-band="reasons"] { --overview-score-compact-height: calc(3 * var(--aml-space-48)) }
+.overview-band .overview-flow-charts {
+  margin-block: var(--workspace-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--overview-amount-chart-min-width), 100%), 1fr));
+}
+.overview-band .overview-flow-charts .overview-horizontal-chart {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+.preview-case-overview > [data-overview-panel="transactions"] { min-inline-size: 0 }
+.overview-ai-summary { --overview-chart-note: var(--ai-summary-note) }
+.overview-ai-summary .preview-case-overview > .overview-current {
+  min-block-size: 0;
+  align-self: start;
+}
+.overview-evidence-bars { align-self: stretch; margin-block-start: 0 }
+.overview-summary-facts { margin: 0; padding-inline-start: var(--aml-space-20) }
+.overview-summary-facts li + li { margin-block-start: var(--aml-space-2) }
+.overview-tiles {
+  display: grid;
+  gap: var(--workspace-gap);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+.overview-tiles > .screen-panel {
+  min-block-size: 0;
+  overflow-wrap: anywhere;
+}
+.overview-tiles > [data-overview-panel="transactions"] { min-inline-size: 0 }
+@container case-overview (36rem <= width < 56rem) {
+  .overview-tiles { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-tiles > [data-overview-span] { grid-column: span 6 }
+  .overview-tiles > [data-overview-span="12"] { grid-column: 1 / -1 }
+}
+@container case-overview (min-width: 56rem) {
+  .overview-band { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-band > * { grid-column: span 4 }
+  .overview-band > :is(.overview-ai-summary, [data-overview-panel="flow"], [data-overview-panel="members"]) { grid-column: span 8 }
+  /* Episode 개요처럼 자금 흐름이 띠에 혼자 있으면 전체 폭을 쓴다. */
+  .overview-band > [data-overview-panel="flow"]:only-child { grid-column: 1 / -1 }
+  /* 룰 적중과 과거 판단은 옆 모델 점수 칸 높이에 맞추고, 넘치는 내용은 칸 안에서 스크롤한다. */
+  .overview-band[data-overview-band="reasons"] > :not([data-overview-panel="detection"]) { contain: size; overflow-y: auto }
+  .overview-top { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-top > :nth-child(-n+2) { grid-column: 1 / span 8 }
+  .overview-top > :nth-child(n+3) { grid-column: 9 / span 4 }
+  .overview-top > :is(:first-child, :nth-child(3)) { grid-row: 1 }
+  .overview-top > :is(:nth-child(2), :nth-child(4)) { grid-row: 2 }
+  .overview-top > .overview-side > :last-child { flex: 1 }
+  /* 위 오른쪽 아래 칸(룰 적중)은 옆 '거래 시각별 모델 점수' 높이에 맞추고, 넘치는 내용은 칸 안에서 스크롤한다. */
+  .overview-top > :nth-child(4) { contain: size; overflow-y: auto }
+  .overview-top > :is([data-overview-panel="flow"], [data-overview-panel="detection"]) {
+    display: flex;
+    flex-direction: column;
+  }
+  .overview-top .overview-flow-charts { flex: 1 }
+  .overview-top .overview-flow-charts > section { display: flex; flex-direction: column }
+  .overview-top .overview-flow-charts .overview-horizontal-chart { flex: 1; align-items: stretch }
+  .overview-top .overview-flow-charts .overview-horizontal-labels {
+    grid-auto-rows: minmax(var(--overview-horizontal-row-height), 1fr);
+  }
+  .overview-top .overview-flow-charts .overview-horizontal-bars {
+    min-block-size: calc(var(--overview-measures-count) * var(--overview-horizontal-row-height));
+    block-size: auto;
+  }
+  .overview-top .overview-score-chart { display: flex; flex-direction: column; flex: 1 }
+  .overview-top .overview-score-compact { flex: 1; min-block-size: var(--overview-score-compact-height) }
+  .overview-top .overview-episode-relations:has(> :nth-child(3)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-top .overview-episode-relations > :first-child { grid-column: 1 / -1 }
+  .overview-tiles { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-tiles > [data-overview-span="3"] { grid-column: span 3 }
+  .overview-tiles > [data-overview-span="4"] { grid-column: span 4 }
+  .overview-tiles > [data-overview-span="6"] { grid-column: span 6 }
+  .overview-tiles > [data-overview-span="8"] { grid-column: span 8 }
+  .overview-tiles > [data-overview-span="9"] { grid-column: span 9 }
+  .overview-tiles > [data-overview-span="12"] { grid-column: 1 / -1 }
+}
+.overview-evidence-bars {
+  min-width: 0;
+  margin: var(--workspace-gap) 0 0;
+  --chart-crosshair: currentColor;
+}
+.overview-evidence-bars figcaption { margin-bottom: var(--aml-space-4, calc(var(--workspace-gap) / 2)); font-weight: var(--aml-type-body-strong-weight) }
+.overview-evidence-bars > div, .overview-evidence-bars svg { max-inline-size: 100% }
+.overview-bar-value {
+  margin-block: var(--aml-space-4, calc(var(--workspace-gap) / 2)) 0;
+  color: var(--overview-chart-note, var(--muted-text));
+  font-variant-numeric: tabular-nums;
+}
+.overview-amount-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--overview-amount-chart-min-width), 100%), 1fr));
+  gap: var(--workspace-gap);
+}
+.preview-case-overview {
+  min-inline-size: 0;
+  display: grid;
+  align-content: start;
+  gap: var(--workspace-gap);
+  container: case-overview / inline-size;
+}
+.overview-panel-layout {
+  display: grid;
+  gap: var(--workspace-gap);
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container case-overview (min-width: 52rem) {
+  .overview-panel-layout { grid-template-columns: repeat(12, minmax(0, 1fr)) }
+  .overview-panel-layout > :first-child { grid-column: span 8 }
+  .overview-panel-layout > :nth-child(2) { grid-column: span 4 }
+}
+.overview-panel-layout > .overview-current { min-block-size: 0; min-inline-size: 0 }
+.overview-panel-layout > .overview-current:first-child { display: flex; flex-direction: column }
+.overview-panel-visual {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  flex: 1;
+  min-inline-size: 0;
+}
+@media (min-width: 1121px) and (min-height: 481px) {
+  .screen-layout:has(.preview-case-overview[data-per-panel="true"]) {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    padding-block-end: 0;
+  }
+  .screen-layout:has(.preview-case-overview[data-per-panel="true"]) > [data-workflow="case-overview"] {
+    flex: 1;
+    min-block-size: 0;
+  }
+  .preview-case-overview[data-per-panel="true"] {
+    align-content: stretch;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-block-size: 0;
+  }
+  .overview-panel-layout > .overview-current {
+    overflow: auto;
+    padding-block-end: var(--workspace-footer-inset);
+  }
+}
+.overview-panel-details { overflow-wrap: anywhere }
+.overview-panel-details > :first-child { margin-block-start: 0 }
+.overview-panel-details .overview-flow-summary { grid-template-columns: minmax(0, 1fr) }
+.overview-panel-hero {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--aml-space-12);
+  margin-block: var(--workspace-gap);
+}
+.overview-panel-hero .overview-kpi-number { font-size: var(--workspace-kpi-value-size) }
+.overview-donut {
+  display: grid;
+  justify-items: center;
+  gap: var(--workspace-gap);
+  margin: var(--workspace-gap) 0;
+}
+.overview-donut figcaption { font-weight: var(--aml-type-body-strong-weight) }
+.overview-donut-plot {
+  display: grid;
+  place-items: center;
+  inline-size: min(100%, var(--overview-donut-size));
+  aspect-ratio: 1;
+}
+.overview-donut-plot > * { grid-area: 1 / 1 }
+.overview-donut-total {
+  display: grid;
+  justify-items: center;
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+  pointer-events: none;
+}
+.overview-donut-total strong {
+  color: var(--text);
+  font-size: var(--workspace-kpi-value-size);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--overview-kpi-line-height);
+}
+.overview-panel-visual > .overview-score-chart {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.overview-score-plot { flex: 1; min-block-size: var(--overview-score-plot-min-height) }
+.overview-score-compact { inline-size: 100%; block-size: var(--overview-score-compact-height) }
+.overview-score-chart :is(.overview-score-plot, .overview-score-compact) svg { display: block }
+.overview-flow-charts { display: grid; gap: var(--workspace-gap) }
+.overview-flow-charts .overview-horizontal-chart { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.overview-review-timeline > ol {
+  display: grid;
+  gap: var(--aml-space-12);
+  list-style: none;
+  margin: 0 0 var(--aml-space-16);
+  padding-inline-start: var(--aml-space-16);
+  border-inline-start: var(--aml-stroke-divider) solid var(--divider);
+}
+.overview-review-timeline li { display: grid; position: relative; gap: var(--aml-space-4) }
+.overview-review-timeline li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--aml-space-20));
+  inset-block-start: var(--aml-space-6);
+  inline-size: var(--aml-space-8);
+  block-size: var(--aml-space-8);
+  border-radius: var(--aml-radius-full);
+  background: var(--review-status-accent, var(--muted-text));
+}
+.overview-review-timeline time { color: var(--muted-text) }
+.overview-horizontal-chart {
+  display: grid;
+  grid-template-columns: minmax(var(--overview-horizontal-label-min-width), max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--aml-space-8);
+  margin: var(--workspace-gap) 0;
+}
+.overview-horizontal-labels {
+  display: grid;
+  grid-auto-rows: var(--overview-horizontal-row-height);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--aml-type-caption-size);
+}
+.overview-horizontal-labels li { display: flex; justify-content: space-between; align-items: center; gap: var(--aml-space-8) }
+.overview-horizontal-bars { min-inline-size: 0; block-size: calc(var(--overview-measures-count) * var(--overview-horizontal-row-height)) }
+.overview-kpi { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: var(--aml-space-2) var(--aml-space-4) }
+.overview-kpi-number {
+  min-inline-size: 0;
+  font-size: min(var(--workspace-kpi-value-size), var(--overview-kpi-responsive-size));
+  font-weight: var(--aml-type-body-strong-weight);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--overview-kpi-line-height);
+}
+.overview-kpi-unit { color: var(--muted-text); font-size: var(--aml-type-caption-size); font-weight: var(--aml-type-body-weight) }
+.overview-currency-values { display: inline-flex; flex-wrap: wrap; gap: var(--aml-space-2) var(--aml-space-8) }
+.overview-currency-values > span { white-space: nowrap }
+.overview-current { min-inline-size: 0 }
+.overview-tiles p { margin: var(--aml-space-4) 0 0 }
+.overview-note { color: var(--muted-text) }
+.overview-fact-list {
+  display: grid;
+  margin: var(--aml-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* 소속 Alert가 많으면 칸 안에서 스크롤한다. */
+.overview-member-list { max-block-size: var(--workspace-panel-max-height); overflow-y: auto }
+:is(.overview-past-verdicts, .overview-member-list):focus-visible {
+  outline: var(--aml-stroke-focus) solid var(--focus-ring);
+  outline-offset: var(--aml-space-2);
+}
+.overview-fact-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--aml-space-4) var(--aml-space-8);
+  padding-block: var(--aml-space-4);
+  border-block-start: var(--aml-stroke-divider) solid var(--divider);
+}
+.overview-shared-target { flex-basis: 100% }
+.overview-flow-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--overview-flow-summary-min-width)), 1fr));
+  gap: var(--workspace-gap);
+  margin: var(--workspace-gap) 0;
+}
+.overview-flow-summary > div {
+  padding: var(--workspace-gap);
+  border: var(--aml-stroke-control) solid var(--divider);
+  border-radius: var(--aml-radius-card);
+}
+.overview-flow-summary .overview-flow-focus { border-color: var(--brand-accent-ink) }
+.overview-flow-summary dd { margin: var(--aml-space-4) 0 0 }
+.overview-tiles h3, .overview-current h3 {
+  margin: var(--workspace-gap) 0 0;
+  font: inherit;
+  font-weight: var(--aml-type-body-strong-weight);
+}
+
+.overview-score-chart {
+  --overview-score-grid: color-mix(in srgb, var(--text) var(--overview-score-grid-ink-strength), transparent);
+  --overview-score-threshold: color-mix(in srgb, var(--text) var(--overview-score-threshold-ink-strength), transparent);
+  min-inline-size: 0;
+  margin: var(--workspace-gap) 0 0;
+}
+.overview-score-chart figcaption {
+  color: var(--muted-text);
+  font-size: var(--aml-type-caption-size);
+}
+.overview-score-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--aml-space-8) var(--aml-space-12);
+  list-style: none;
+  margin: var(--aml-space-8) 0 0;
+  padding: 0;
+}
+.overview-score-legend li { display: inline-flex; align-items: center; gap: var(--aml-space-4) }
+.overview-score-legend i {
+  inline-size: var(--aml-space-8);
+  block-size: var(--aml-space-8);
+  border-radius: var(--aml-radius-full);
+  background: var(--overview-score-legend-fill, transparent);
+}
+.overview-score-legend [data-risk-band="low"] { background: var(--risk-low) }
+.overview-score-legend [data-risk-band="medium"] { background: var(--risk-medium) }
+.overview-score-legend [data-risk-band="high"] { background: var(--risk-high) }
+.overview-score-axis { fill: var(--muted-text); font-size: var(--aml-type-caption-size) }

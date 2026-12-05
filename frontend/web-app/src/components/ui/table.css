@@ -1,0 +1,76 @@
+/* 공용 표 규격. 행 가로선은 두지 않고, 열 구분선만 기존 --aml-data-grid를 30%로 쓴다.
+   헤더를 1행으로 세어 홀수 행(헤더, 본문 2·4·…)에 테마 반대색 3%를 배경 위에 얹는다. */
+[data-slot="table"] {
+  --table-stripe-tint: color-mix(in srgb, light-dark(var(--aml-black-100), var(--aml-white-100)) var(--table-stripe-strength), transparent);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+[data-slot="table"] :is(th, td) {
+  border-block-start-width: 0;
+  border-block-end-width: 0;
+}
+
+[data-slot="table"] :is(th, td):not(:last-child) {
+  border-inline-end: var(--aml-stroke-divider) solid
+    color-mix(in srgb, var(--aml-data-grid) var(--table-column-divider-strength), transparent);
+}
+
+:where([data-slot="table-head"], [data-slot="table-cell"]) > [role="checkbox"] {
+  translate: 0 var(--aml-space-2);
+}
+
+[data-slot="table-row"][data-related="true"]:not([data-selected="true"], [data-state="selected"]) > :first-child {
+  box-shadow: inset var(--aml-space-4) 0 var(--brand-accent, currentColor);
+}
+
+/* 지금 고른 묶음 밖의 행. 없애지 않고 색을 빼서 옅게 보인다(Episode 분석 탭의 소속 Alert 선택). */
+[data-slot="table-row"][data-case-muted] {
+  opacity: var(--case-graph-context-opacity);
+  filter: grayscale(1);
+}
+
+[data-slot="table-cell"][data-numeric="true"] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-slot="table-cell"][data-stacked="true"] > * { display: block }
+
+[data-slot="table-columns"] > col { width: var(--table-column-width, auto) }
+
+[data-slot="table"] :is(th, td)[data-table-cell-sized] {
+  width: var(--table-cell-width);
+  min-width: var(--table-cell-min-width, auto);
+}
+[data-slot="table"][data-table-skeleton] {
+  inline-size: 100%;
+  table-layout: fixed;
+}
+
+.data-table-skeleton-cell {
+  inline-size: 100%;
+  block-size: var(--aml-space-24);
+}
+
+.records-table[data-width="wide"] { min-inline-size: var(--table-records-wide-min) }
+.records-table[data-width="evidence"] { min-inline-size: var(--table-records-evidence-min) }
+.records-table:not([data-density="compact"]) :is([data-slot="table-head"], [data-slot="table-cell"]) {
+  padding: var(--aml-space-16);
+}
+.records-table [data-slot="table-cell"] { white-space: normal }
+.records-table [data-slot="table-cell"].records-table-empty {
+  padding-block: var(--aml-space-16);
+  color: var(--muted-text);
+  text-align: center;
+}
+.records-table-pagination { justify-content: flex-end; margin-block: var(--aml-space-16) }
+
+[data-slot="table"] thead tr > :is(th, td),
+[data-slot="table"] tbody tr:nth-child(even) > :is(th, td) {
+  background-image: linear-gradient(var(--table-stripe-tint), var(--table-stripe-tint));
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-table-skeleton-row] [data-slot="skeleton"] { animation: none }
+}
+:root[data-reduced-motion="true"] [data-table-skeleton-row] [data-slot="skeleton"] { animation: none }

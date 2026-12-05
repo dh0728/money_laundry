@@ -6,7 +6,7 @@ from uuid import uuid4
 import httpx
 
 from common.model_contract import MODEL_ERRORS
-from common.run_fence import lock_stage
+from common.run_fence import lock_stage, model_stage
 from inference.model_publication import publish_model
 from common.worker_transport import ProtocolError, Request, S3Store, StoreUnavailable, encode
 
@@ -50,8 +50,9 @@ def normalize(request, view, prefix, expected_rows):
 
 
 def observe_model(connection, execution, kind, settings, *, transport=None):
+    stage = model_stage(kind)
     with connection.transaction():
-        lock_stage(connection, execution)
+        lock_stage(connection, execution, stage)
         row = connection.execute('''SELECT binding,input_artifact,request_id,execution_round
             FROM analysis.model_tasks WHERE run_id=%s AND model_kind=%s
               AND phase='WAIT_REMOTE' AND status='WAITING' FOR UPDATE''', (execution.run_id, kind)).fetchone()
@@ -80,7 +81,7 @@ def observe_model(connection, execution, kind, settings, *, transport=None):
             view = normalize(request, json.loads(data), S3Store(None, settings.bucket, settings.prefix).prefix,
                              artifact['row_count'])
     with connection.transaction():
-        lock_stage(connection, execution)
+        lock_stage(connection, execution, stage)
         stored = connection.execute('''SELECT remote_revision,remote_snapshot,phase,status FROM analysis.model_tasks
             WHERE run_id=%s AND model_kind=%s FOR UPDATE''', (execution.run_id, kind)).fetchone()
         if stored[0] is not None:
@@ -109,7 +110,8 @@ def observe_model(connection, execution, kind, settings, *, transport=None):
                 WHERE request_id=%s AND execution_round=%s AND status IN ('REGISTERED','PUBLISHED')''',
                 ('STOPPED' if remote == 'STOPPED' else 'ALREADY_FINISHED', request_id, round_id))
         # Only a delta can be repaired by sending everything; a refused full input fails visibly.
-        if ended and view.get('error_code') == 'REPLICA_MISMATCH' and artifact.get('replica', {}).get('mode') == 'delta':
+        if (ended and view.get('error_code') == 'REPLICA_MISMATCH'
+                and artifact.get('replica', {}).get('mode') in ('delta', 'current')):
             # The server's ledger copy was not at this input's base position. Not a model failure:
             # prepare this model again with its whole frozen input. Different input files make it a
             # new request (a request's input files are shared by all its rounds).
@@ -144,7 +146,7 @@ def _republish_unreceived(connection, execution, kind):
     no receipt was ever observed, resending the same identity cannot run the model twice.
     """
     with connection.transaction():
-        lock_stage(connection, execution)
+        lock_stage(connection, execution, model_stage(kind))
         # RETRY_WAIT (due now), not READY: Spring defers an INFERENCE exit 76 only while a task is
         # WAITING, RETRY_WAIT or ACTIVE, so READY here would fail the job instead of resending.
         return connection.execute('''UPDATE analysis.model_tasks SET phase='PUBLISH',status='RETRY_WAIT',
@@ -156,7 +158,7 @@ def _republish_unreceived(connection, execution, kind):
 
 def _failure(connection, execution, kind, error):
     with connection.transaction():
-        lock_stage(connection, execution)
+        lock_stage(connection, execution, model_stage(kind))
         row = connection.execute('''SELECT phase,consecutive_failures,request_id,execution_round
             FROM analysis.model_tasks WHERE run_id=%s AND model_kind=%s FOR UPDATE''', (execution.run_id, kind)).fetchone()
         phase, failures, request_id, round_id = row
@@ -192,55 +194,80 @@ def run(connection, execution, context):
     return advance(connection, execution, context.storage_dir, context.settings, context.s3)
 
 
-def advance(connection, execution, storage_root, settings, s3, *, transport=None):
+def _prepare_binary_again(connection, execution, storage_root, kind, *, full):
+    from features.prepare_features import prepare_full_again
+    return prepare_full_again(connection, execution, storage_root, kind)
+
+
+def _step(connection, execution, kind, phase, status, error_code, storage_root, settings, s3, transport, prepare):
+    """Move one model task one step: prepare, publish or observe."""
+    if phase == 'PREPARE' and status in ('READY', 'RETRY_WAIT'):
+        from common.frozen_input import StaleExecution
+        try:
+            # After REPLICA_MISMATCH the model is prepared again with its whole frozen input.
+            if prepare(connection, execution, storage_root, kind, full=error_code == 'REPLICA_MISMATCH') is None:
+                return  # Nothing to judge: done without a request.
+        except StaleExecution:
+            raise
+        except Exception:
+            return  # Recorded as PREPARE_FAILED; the job fails visibly and resumes from here.
+        phase, status = 'PUBLISH', 'READY'
+    try:
+        if phase == 'PUBLISH' and status in ('READY', 'ACTIVE', 'RETRY_WAIT'):
+            publish_model(connection, execution, kind, storage_root, settings, s3, transport=transport)
+        elif phase == 'WAIT_REMOTE' and status == 'WAITING':
+            observe_model(connection, execution, kind, settings, transport=transport)
+    except (httpx.HTTPError, StoreUnavailable, ProtocolError, ValueError, KeyError) as error:
+        from common.frozen_input import StaleExecution
+        if isinstance(error, StaleExecution):
+            raise
+
+        _failure(connection, execution, kind, error)
+
+
+def _tasks(connection, execution, kinds):
+    return connection.execute('''SELECT model_kind,phase,status,
+        coalesce(CASE WHEN phase='WAIT_REMOTE' THEN next_poll_at ELSE retry_at END<=now(),true),error_code
+        FROM analysis.model_tasks WHERE run_id=%s AND model_kind=ANY(%s)
+        ORDER BY (phase='WAIT_REMOTE') DESC,model_kind''', (execution.run_id, list(kinds))).fetchall()
+
+
+def advance(connection, execution, storage_root, settings, s3, *, kind='BINARY', prepare=None, finish=None,
+            transport=None):
+    """One tick of one model task of this stage (BINARY in INFERENCE, ALERT_TYPE in ALERT_TYPES).
+
+    prepare(connection, execution, storage_root, kind, full=...) prepares the task's input
+    (default: the binary model again with its whole input); finish(connection, execution) saves
+    the stage checkpoint once the result is collected (default: finish_inference).
+    """
     settings.validate()
+    stage = model_stage(kind)
     with connection.transaction():
-        lock_stage(connection, execution)
+        lock_stage(connection, execution, stage)
         connection.execute('''UPDATE analysis.model_tasks SET action_required=true,
             error_code=coalesce(error_code,'REMOTE_WAIT_EXPIRED')
-            WHERE run_id=%s AND status='WAITING' AND remote_deadline_at<=now()''', (execution.run_id,))
-        rows = connection.execute('''SELECT model_kind,phase,status,
-            coalesce(CASE WHEN phase='WAIT_REMOTE' THEN next_poll_at ELSE retry_at END<=now(),true)
-            FROM analysis.model_tasks WHERE run_id=%s ORDER BY (phase='WAIT_REMOTE') DESC,model_kind''',
-            (execution.run_id,)).fetchall()
-        if {r[0] for r in rows} != {'BINARY', 'TYPE'}:
-            raise ProtocolError('Both prepared model tasks are required')
-    for kind, phase, status, due in rows:
+            WHERE run_id=%s AND model_kind=%s AND status='WAITING' AND remote_deadline_at<=now()''',
+            (execution.run_id, kind))
+        rows = _tasks(connection, execution, (kind,))
+        if len(rows) != 1:
+            raise ProtocolError('The prepared model task is required')
+    for kind, phase, status, due, error_code in rows:
         if not due or status in ('SUCCEEDED', 'CANCELLED'):
             continue
-        if phase == 'PREPARE' and status in ('READY', 'RETRY_WAIT'):
-            from features.prepare_features import prepare_full_again
-            from common.frozen_input import StaleExecution
-            try:
-                prepare_full_again(connection, execution, storage_root, kind)
-            except StaleExecution:
-                raise
-            except Exception:
-                continue  # Recorded as PREPARE_FAILED; the job fails visibly and resumes from here.
-            phase, status = 'PUBLISH', 'READY'
-        try:
-            if phase == 'PUBLISH' and status in ('READY', 'ACTIVE', 'RETRY_WAIT'):
-                publish_model(connection, execution, kind, storage_root, settings, s3, transport=transport)
-            elif phase == 'WAIT_REMOTE' and status == 'WAITING':
-                observe_model(connection, execution, kind, settings, transport=transport)
-        except (httpx.HTTPError, StoreUnavailable, ProtocolError, ValueError, KeyError) as error:
-            from common.frozen_input import StaleExecution
-            if isinstance(error, StaleExecution):
-                raise
-
-            _failure(connection, execution, kind, error)
+        _step(connection, execution, kind, phase, status, error_code, storage_root, settings, s3, transport,
+              prepare or _prepare_binary_again)
     from scores.result_collection import collect_model, finish_inference
     collections = connection.execute('''SELECT model_kind FROM analysis.model_tasks
-        WHERE run_id=%s AND phase='COLLECT' AND status IN ('READY','RETRY_WAIT','ACTIVE')
-          AND (retry_at IS NULL OR retry_at<=now()) ORDER BY model_kind''', (execution.run_id,)).fetchall()
-    for (kind,) in collections:
-        collect_model(connection, execution, kind, storage_root, settings, s3)
-    states = connection.execute('SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s',
-                                (execution.run_id,)).fetchall()
+        WHERE run_id=%s AND model_kind=%s AND phase='COLLECT' AND status IN ('READY','RETRY_WAIT','ACTIVE')
+          AND (retry_at IS NULL OR retry_at<=now())''', (execution.run_id, kind)).fetchall()
+    for (collected,) in collections:
+        collect_model(connection, execution, collected, storage_root, settings, s3)
+    states = connection.execute('SELECT phase,status FROM analysis.model_tasks WHERE run_id=%s AND model_kind=%s',
+                                (execution.run_id, kind)).fetchall()
     if any(status in ('WAITING', 'RETRY_WAIT', 'ACTIVE') or (phase == 'PUBLISH' and status == 'READY')
            for phase, status in states):
         return 76  # Durable deferred work, not a failed execution.
     if any(status == 'FAILED' for phase, status in states):
         return 77
-    finish_inference(connection, execution)
+    (finish or finish_inference)(connection, execution)
     return 0

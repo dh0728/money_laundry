@@ -62,6 +62,68 @@ public final class DashboardQueries {
     return DashboardSummary.assemble(now, from, to, computed, out, deliveryDates);
   }
 
+  /**
+   * 새 화면 대시보드의 거래 지표. 거래일 기준 일별 전체·의심 거래 수와 신규 계좌·소유자 수, 기간 내 의심 거래의 유형별·시간대별·점수별 수를 이미 집계된
+   * ops.dashboard_* 표에서 읽는다. 일별 Alert 연결 의심 거래 수(linkedSuspicious)만 Alert 근거 거래에서 바로 센다.
+   */
+  public Map<String, Object> transactionDays(LocalDate from, LocalDate to) {
+    if (from == null || to == null || from.isAfter(to) || from.plusYears(2).isBefore(to))
+      throw AnalysisService.invalid();
+    var days =
+        jdbc.queryForList(
+            """
+      select to_char(d,'YYYY-MM-DD') as date,coalesce(sum(c.n),0)::bigint as total,
+        coalesce(sum(c.n) filter(where c.suspicious),0)::bigint as suspicious,
+        coalesce(max(f.new_accounts),0)::bigint as "newAccounts",
+        coalesce(max(f.new_owners),0)::bigint as "newOwners"
+      from generate_series(?::date::timestamp,?::date::timestamp,interval '1 day') d
+      left join ops.dashboard_model_counts c on c.business_date=d::date
+      left join ops.dashboard_first_seen f on f.business_date=d::date group by d order by d
+      """,
+            java.sql.Date.valueOf(from),
+            java.sql.Date.valueOf(to));
+    // Alert로 이어진 의심 거래 수. 공개된(병합되지 않은) Alert의 현재 조사 대상 거래 중 모델이 의심으로 본 거래를 거래일별로 한 번씩 센다.
+    // Alert 근거 거래에서 출발해 거래별 점수를 기본 키로 찾으므로 원장 전체를 훑지 않는다.
+    var linked = new HashMap<String, Object>();
+    jdbc.query(
+        """
+      with members as (
+        select distinct m.tx_id from review.current_members m
+        join review.alerts a on a.alert_id=m.case_id
+        where a.published_version is not null and a.merged_into_alert_id is null
+          and m.review_role='SUBJECT' and m.state in ('PENDING','DECIDED')
+      )
+      select to_char(t.business_date,'YYYY-MM-DD') as date,count(*)::bigint as n
+      from members x join ledger.transactions t on t.tx_id=x.tx_id
+      where t.business_date between ? and ? and exists(
+        select 1 from analysis.current_scores c
+        join analysis.scores i on i.run_id=c.run_id and i.tx_id=c.tx_id
+        join analysis.runs ar on ar.run_id=i.run_id
+        join analysis.jobs j on j.job_id=ar.job_id and j.current_run_id=ar.run_id
+        where c.tx_id=t.tx_id and j.status='COMPLETED' and ar.status='COMPLETED'
+          and i.p_laundering>=j.threshold_value)
+      group by t.business_date
+      """,
+        row -> {
+          linked.put(row.getString("date"), row.getLong("n"));
+        },
+        java.sql.Date.valueOf(from),
+        java.sql.Date.valueOf(to));
+    for (var day : days) day.put("linkedSuspicious", linked.getOrDefault(day.get("date"), 0L));
+    var types = alertTypes(from, to);
+    var hours =
+        jdbc.queryForList(
+            "select hour,sum(n)::bigint as total,coalesce(sum(n) filter(where suspicious),0)::bigint as suspicious from ops.dashboard_tx_hours where business_date between ? and ? group by hour order by hour",
+            java.sql.Date.valueOf(from),
+            java.sql.Date.valueOf(to));
+    var scores =
+        jdbc.queryForList(
+            "select score_pct as \"scorePct\",sum(n)::bigint as count from ops.dashboard_score_points where business_date between ? and ? group by score_pct order by score_pct",
+            java.sql.Date.valueOf(from),
+            java.sql.Date.valueOf(to));
+    return Map.of("days", days, "types", types, "hours", hours, "scores", scores);
+  }
+
   public List<Map<String, Object>> daily(LocalDate from, LocalDate to) {
     return dailyCharts(from, to);
   }
@@ -93,16 +155,25 @@ public final class DashboardQueries {
         java.sql.Date.valueOf(to));
   }
 
+  /** 기간에 만들어진 공개 Alert의 현재 유형별 수. 유형은 Alert 유형 모델이 Alert마다 정한다. */
+  List<Map<String, Object>> alertTypes(LocalDate from, LocalDate to) {
+    return jdbc.queryForList(
+        "select type_code as type,sum(n)::bigint as count from ops.dashboard_case_counts "
+            + "where kind='ALERT' and type_code is not null and created_at>=? and created_at<? group by 1 order by 2 desc,1",
+        at(from),
+        at(to.plusDays(1)));
+  }
+
   Map<String, Object> modelDistribution(LocalDate from, LocalDate to) {
-    // The two widgets use the same published scores and detection period.
+    // The binary card and the Alert type counts use the same period.
     var counts =
         jdbc.queryForList(
-            "select suspicious,type_class,sum(n)::bigint as count from ops.dashboard_model_counts "
+            "select suspicious,sum(n)::bigint as count from ops.dashboard_model_counts "
                 + "where detected_day>=(?::timestamptz at time zone 'Asia/Seoul')::date "
-                + "and detected_day<(?::timestamptz at time zone 'Asia/Seoul')::date group by 1,2",
+                + "and detected_day<(?::timestamptz at time zone 'Asia/Seoul')::date group by 1",
             at(from),
             at(to.plusDays(1)));
-    return distribution(counts);
+    return distribution(counts, alertTypes(from, to));
   }
 
   Map<String, Object> scoreWidgets(
@@ -118,9 +189,9 @@ public final class DashboardQueries {
     var counts =
         jdbc.queryForList(
             "select business_date,detected_day=? as analyzed_today,detected_day between ? and ? as in_period,"
-                + "suspicious,type_class,sum(n)::bigint as count from ops.dashboard_model_counts where business_date in ("
+                + "suspicious,sum(n)::bigint as count from ops.dashboard_model_counts where business_date in ("
                 + String.join(",", Collections.nCopies(deliveryDates.size(), "?"))
-                + ") or detected_day between ? and ? group by 1,2,3,4,5",
+                + ") or detected_day between ? and ? group by 1,2,3,4",
             args.toArray());
     var selectedDays = new HashSet<>(deliveryDates);
     long received = 0, analyzed = 0, suspicious = 0;
@@ -136,33 +207,28 @@ public final class DashboardQueries {
       }
       if (Boolean.TRUE.equals(row.get("in_period"))) period.add(row);
     }
-    var result = new LinkedHashMap<>(distribution(period));
+    var result = new LinkedHashMap<>(distribution(period, alertTypes(from, to)));
     result.put(
         "detection", Map.of("received", received, "analyzed", analyzed, "suspicious", suspicious));
     return result;
   }
 
-  private Map<String, Object> distribution(List<Map<String, Object>> counts) {
+  /** 이진 모델 판정(모델 의심 · 모델 정상)별 거래 수와 Alert 유형별 수. */
+  private Map<String, Object> distribution(
+      List<Map<String, Object>> counts, List<Map<String, Object>> types) {
     var agreements = new TreeMap<String, Long>();
-    var types = new TreeMap<Long, Long>();
-    for (var row : counts) {
-      boolean suspicious = Boolean.TRUE.equals(row.get("suspicious"));
-      long type = ((Number) row.get("type_class")).longValue();
-      long count = ((Number) row.get("count")).longValue();
-      String agreement =
-          suspicious ? (type == 0 ? "ATYPICAL" : "STRONG") : (type == 0 ? "WEAK" : "PATTERN_ONLY");
-      agreements.merge(agreement, count, Long::sum);
-      if (suspicious) types.merge(type, count, Long::sum);
-    }
+    for (var row : counts)
+      agreements.merge(
+          Boolean.TRUE.equals(row.get("suspicious")) ? "SUSPICIOUS" : "NORMAL",
+          ((Number) row.get("count")).longValue(),
+          Long::sum);
     return Map.of(
         "agreements",
         agreements.entrySet().stream()
             .map(e -> Map.of("agreement", e.getKey(), "count", e.getValue()))
             .toList(),
         "types",
-        types.entrySet().stream()
-            .map(e -> Map.of("type", e.getKey(), "count", e.getValue()))
-            .toList());
+        types);
   }
 
   public List<Map<String, Object>> dailyAlertStatus(LocalDate from, LocalDate to) {

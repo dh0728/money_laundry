@@ -2,15 +2,18 @@
 
 The backend only prepares inputs; models run on the inference server
 (backend/inference-server, models/registry.py there). To plug in a new model: add a
-package here with spec and build_input modules, list it in MODELS, point the model kind
-at it in DEFAULTS, and add the matching model package on the inference server.
-Runs keep the versions bound when they were created, so older packages stay listed
-while their runs can still resume.
+package here with a spec module and its targets file builder (build_input, or
+models/tx_id_targets.py for models that read the materials; every Alert type model gets
+models/alert_targets.py), list it in MODELS, point the model kind at it in DEFAULTS, and add
+the matching model package on the inference server.
+Runs keep the versions bound when they were created. A replaced model's package is removed
+on both sides, so a run still bound to it cannot resume and needs a new run.
 """
 from common.worker_transport import ProtocolError
-from models import binary_v10, demo_random
-from models.binary_v10 import build_input as binary_v10_input, spec as binary_v10_spec
+from models import alert_targets, demo_random, multi_fraudgt18, s14_alert_type, tx_id_targets
 from models.demo_random import build_input as demo_input, spec as demo_spec
+from models.multi_fraudgt18 import spec as multi_fraudgt18_spec
+from models.s14_alert_type import spec as s14_alert_type_spec
 
 
 class ModelPackage:
@@ -22,9 +25,12 @@ class ModelPackage:
 
 
 DEMO_RANDOM = ModelPackage(demo_random.__name__, demo_spec, demo_input)
-BINARY_V10 = ModelPackage(binary_v10.__name__, binary_v10_spec, binary_v10_input)
-MODELS = (DEMO_RANDOM, BINARY_V10)
-DEFAULTS = {"BINARY": BINARY_V10, "TYPE": DEMO_RANDOM}
+# The binary model reads the materials, so its targets file is a tx_id list (models/tx_id_targets.py).
+MULTI_FRAUDGT18 = ModelPackage(multi_fraudgt18.__name__, multi_fraudgt18_spec, tx_id_targets)
+# The Alert type model judges the Alerts Alert 구성 prepared (alert_types/alert_type_inference.py).
+S14_ALERT_TYPE = ModelPackage(s14_alert_type.__name__, s14_alert_type_spec, alert_targets)
+MODELS = (DEMO_RANDOM, MULTI_FRAUDGT18, S14_ALERT_TYPE)
+DEFAULTS = {"BINARY": MULTI_FRAUDGT18, "ALERT_TYPE": S14_ALERT_TYPE}
 
 
 def default(model_kind):

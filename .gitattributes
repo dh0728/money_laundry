@@ -7,6 +7,7 @@ deploy/split/** text eol=lf
 
 # Linux, Docker, Gradle 실행 파일은 LF
 *.sh text eol=lf
+*.command text eol=lf
 Dockerfile text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
@@ -18,6 +19,12 @@ gradlew text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# 팀원 모델 전달본: 추론 서버가 SHA-256으로 원본과 같은지 확인하므로 줄바꿈을 바꾸지 않는다
+backend/inference-server/models/s14_alert_type/baseline326/** -text
+
+# 생성 스크립트(sync-semantic-tokens)가 LF로 만들고 테스트가 그대로 비교한다
+frontend/web-app/src/styles/semantic-tokens.css text eol=lf
 
 # 바이너리 파일
 *.png binary

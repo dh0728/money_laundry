@@ -1,0 +1,82 @@
+:root:has(body[data-login-required]) { scrollbar-gutter: auto }
+
+#preview-login {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: var(--login-scene-background);
+}
+
+:is(.login-scene, .login-particle-layer) {
+  position: absolute;
+  inset: 0;
+  z-index: var(--login-scene-background-layer);
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+:root:not([data-glassmorphism="false"]) #preview-login .login-card {
+  --glass-optical-softness: var(--login-card-optical-softness);
+  --glass-material-blur: var(--login-card-backdrop);
+  --glass-surface-face: var(--login-card-glass-face);
+  border-color: var(--login-card-glass-edge);
+  box-shadow: var(--login-card-glass-shadow);
+}
+
+:root:not([data-glassmorphism="false"]) #preview-login .login-form input {
+  background: var(--login-field-glass-face);
+  border-color: var(--login-field-glass-edge);
+}
+
+:root:not([data-glassmorphism="false"]) #preview-login .login-form input[aria-invalid="true"] {
+  border-color: var(--status-danger-accent);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root:not([data-glassmorphism="false"]) #preview-login .login-card {
+    --glass-surface-face: var(--login-card-glass-fallback);
+  }
+}
+
+.login-preparation:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  gap: var(--aml-space-12);
+  text-align: center;
+}
+.login-preparation:focus { outline: none }
+.login-preparation p { margin: 0 }
+.login-preparation-indicator:not([hidden]) {
+  display: grid;
+  place-items: center;
+  inline-size: var(--aml-space-64);
+  block-size: var(--aml-space-64);
+  color: var(--text);
+}
+.login-preparation-indicator .aml-radar-symbol { --icon-size: var(--aml-space-40) }
+.login-preparation > div:last-child { display: grid; justify-items: center; gap: var(--aml-space-12) }
+
+#preview-login[data-login-motion="entering"] :is(.login-card, .login-preparation) {
+  animation: preview-login-enter var(--login-travel-duration) var(--login-travel-ease) both;
+}
+
+#preview-login[data-login-motion="entering"] .login-particle-layer {
+  animation: preview-login-particles-pass var(--login-travel-duration) ease-in both;
+}
+
+@keyframes preview-login-enter {
+  0% { opacity: 1; scale: 1 }
+  24% { opacity: var(--login-travel-card-mid-opacity) }
+  100% { opacity: 0; scale: var(--login-travel-card-exit-scale) }
+}
+
+@keyframes preview-login-particles-pass {
+  to { opacity: 0; scale: var(--login-travel-particle-exit-scale) }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #preview-login[data-login-motion] :is(.login-card, .login-preparation, .login-particle-layer) { animation: none }
+}
+
+:root[data-reduced-motion="true"] #preview-login[data-login-motion] :is(.login-card, .login-preparation, .login-particle-layer) { animation: none }

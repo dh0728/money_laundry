@@ -13,12 +13,18 @@ import json
 
 from psycopg.rows import dict_row
 
+from alerts.alert_policy import load as load_policy
 from alerts.alert_scope import INPUT_ROWS, WINDOW_SCORES, Scope
 from alerts.block_graph import BlockPolicy, build_block_graphs
 from alerts.flow_graph import EdgeTable, FlowIndex, FlowGraph, Witness, GraphBudgetExceeded
+from alerts.seed_promotion import promote
+from alerts.simple_link import SimplePolicy, build_simple_graphs
 from common.run_fence import lock_stage, save_checkpoint
 from common.worker_transport import ProtocolError
 
+# The generator policy of this process. save_alerts replaces it with the Alert generation
+# setting pinned to its run (alerts/alert_policy.py); a run without one keeps this default.
+# Its type picks the generator: BlockPolicy -> block_graph, SimplePolicy -> simple_link.
 POLICY = BlockPolicy()
 USD_MICROS = 1_000_000
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -59,10 +65,11 @@ class _EdgeInput:
                           *codes, None if usd is None else int((Decimal(usd) * USD_MICROS).to_integral_value()))
 
 
-def _build_graphs(rows, seeds, seed_groups=()):
+def _build_graphs(rows, seeds, seed_groups=(), context_eligible=None):
     """Translate public UUIDs to snapshot-local codes, preserving transaction IDs.
 
     ``rows`` is the streamed _EdgeInput, or a mapping tx_id -> row for small inputs.
+    ``context_eligible``: tx_id -> score of the transactions that may become CONTEXT members (None = all).
     """
     source = rows
     if not isinstance(rows, _EdgeInput):
@@ -70,8 +77,10 @@ def _build_graphs(rows, seeds, seed_groups=()):
         for tx_id, row in sorted(rows.items()):
             source.add(tx_id, row['occurred_at'], row['from_bank_id'], row['from_account_id'],
                        row['to_bank_id'], row['to_account_id'], row.get('amount_usd'))
+    build = build_simple_graphs if isinstance(POLICY, SimplePolicy) else build_block_graphs
     try:
-        batch = build_block_graphs(FlowIndex(source.edges), seeds, POLICY, seed_groups=seed_groups)
+        batch = build(FlowIndex(source.edges), seeds, POLICY, seed_groups=seed_groups,
+                      context_eligible=context_eligible)
     except GraphBudgetExceeded as error:
         raise ProtocolError('Alert graph budget exceeded: ' + str(error)) from error
     return GraphBatch(batch.graphs, batch.unassigned, batch.rejected_relations, batch.policy_digest,
@@ -100,36 +109,45 @@ def _member_rows(connection, run_id, keys):
 
 
 class _Scores:
-    """Model scores of the frozen input, without holding every score document.
+    """Model scores of the frozen input, without holding every score or every scored ID.
 
-    Membership covers every scored input transaction; documents are loaded for the
-    evidence members up front and on demand for anything else (e.g. reassessment).
+    Membership is a scored transaction of the window (occurred at or after ``start``), as the
+    window's score read defines it. It is looked up in the database on first use and kept, so
+    the run never holds the window's scored IDs (2026-11-27: 17M of them reached the memory
+    limit). Documents are loaded for the evidence members up front and on demand otherwise.
     The current run's score wins over a copied earlier one, as in the input itself.
     """
 
-    def __init__(self, connection, run_id, scored):
-        self.connection, self.run_id, self.scored, self.loaded = connection, run_id, scored, {}
+    def __init__(self, connection, run_id, start):
+        self.connection, self.run_id, self.start = connection, run_id, start
+        self.loaded, self.missing = {}, set()
 
     def __contains__(self, key):
-        return key in self.scored
+        self.load((key,))
+        return key in self.loaded
 
     def __getitem__(self, key):
-        if key not in self.scored:
+        if key not in self:
             raise KeyError(key)
-        if key not in self.loaded:
-            self.load((key,))
         return self.loaded[key]
 
     def get(self, key, default=None):
-        return self[key] if key in self.scored else default
+        return self.loaded[key] if key in self else default
 
     def load(self, keys):
-        for chunk in _chunks({key for key in keys if key in self.scored and key not in self.loaded}):
-            for sql in ('SELECT tx_id,scores FROM analysis.run_scores WHERE run_id=%s AND tx_id=ANY(%s)',
-                        "SELECT tx_id,to_jsonb(s)-'run_id'-'tx_id'-'job_id' FROM analysis.scores s"
-                        " WHERE run_id=%s AND tx_id=ANY(%s)"):
-                for key, score in self.connection.execute(sql, (self.run_id, chunk)):
-                    self.loaded[key] = score
+        for chunk in _chunks({key for key in keys if key not in self.loaded and key not in self.missing}):
+            found = {}
+            window = [key for key, in self.connection.execute(
+                'SELECT tx_id FROM ledger.transactions WHERE tx_id=ANY(%s) AND occurred_at>=%s',
+                (chunk, self.start))]
+            if window:
+                for sql in ('SELECT tx_id,scores FROM analysis.run_scores WHERE run_id=%s AND tx_id=ANY(%s)',
+                            "SELECT tx_id,to_jsonb(s)-'run_id'-'tx_id'-'job_id' FROM analysis.scores s"
+                            " WHERE run_id=%s AND tx_id=ANY(%s)"):
+                    for key, score in self.connection.execute(sql, (self.run_id, window)):
+                        found[key] = score
+            self.loaded.update(found)
+            self.missing.update(key for key in chunk if key not in found)
 
 
 def _json(value):
@@ -147,10 +165,11 @@ def _coverage(seeds, days):
 
 
 def _context_query(members, focal):
-    """Context is a query condition, not stored members (block-pin-1).
+    """Focal-account query condition kept beside the stored CONTEXT members.
 
     The window is the core's time span padded by the policy; focal accounts are
-    the block's own fan centres whose other transactions a viewer may fetch.
+    the block's own fan centres. The CONTEXT members themselves are the scored
+    transactions of every core account in the same window (block_graph _Build.context).
     """
     times = [datetime.fromisoformat(m['occurredAt']) for m in members]
     pad = timedelta(microseconds=POLICY.context_pad_us)
@@ -302,12 +321,106 @@ def _member_digest(evidence):
     return _digest_of(body)
 
 
+def _promotion_values(connection, execution):
+    """(low, floor) of seed promotion from the bound binary model's spec; (None, None) without them."""
+    from features.prepare_features import versions_for_run
+    from models import registry
+    spec = registry.require(*versions_for_run(connection, execution)['BINARY']).spec
+    return getattr(spec, 'ALERT_SEED_LOW', None), getattr(spec, 'ALERT_CHAIN_FLOOR', None)
+
+
+def _promotion_floor(connection, execution):
+    """Lowest score seed promotion reads (promote() visits nothing below min(low, floor)); None = none."""
+    low, floor = _promotion_values(connection, execution)
+    return None if low is None or floor is None else float(min(low, floor))
+
+
+def _rule_seeds(connection, execution):
+    """tx_id -> rule version ids of the run's frozen rule seeds; {} when the run has none.
+
+    Spring's AlertInputStep writes analysis.runs.rule_seeds ({seeds: {tx_id: [version_id]}})
+    after the daily rule run: the evidence transactions of LIVE hits whose rule's THEN was
+    "create an Alert". The worker cannot read the rules schema.
+    """
+    row = connection.execute('SELECT rule_seeds FROM analysis.runs WHERE run_id=%s', (execution.run_id,)).fetchone()
+    document = None if row is None else row[0]
+    if document is None:
+        return {}
+    seeds = document.get('seeds') if isinstance(document, dict) else None
+    if not isinstance(seeds, dict) or any(
+            not isinstance(versions, list) or not versions
+            or any(type(version) is not int for version in versions) for versions in seeds.values()):
+        raise ProtocolError('Invalid frozen rule seeds')
+    try:
+        return {int(key): sorted(versions) for key, versions in seeds.items()}
+    except ValueError as error:
+        raise ProtocolError('Invalid frozen rule seeds') from error
+
+
+def _add_rule_seeds(rule_seeds, rule_times, decisions, scores, positive, times, threshold):
+    """Make the run's rule seeds seeds: mark the ones the model chose too, add the others.
+
+    ``rule_times`` holds the rule seeds found in the run's input window and their times; a rule
+    seed outside the window is not in it. A seed a rule chose carries ``rules`` (the rule
+    version ids); a seed only the model chose keeps its shape, so evidence published before
+    rule seeds existed is unchanged. A rule-only seed also carries ``ruleOnly`` (a promoted
+    seed scores below its threshold as well, so the score cannot tell the two apart), keeps
+    its model score and is left out when the model never scored it. Seed promotion ran
+    before this and started from the model's seeds only.
+    Returns (rule seeds that were seeds already, rule-only seeds added, left out unscored).
+    """
+    unknown = [key for key in rule_times if key not in positive and key not in decisions]
+    if unknown and hasattr(scores, 'load'):
+        scores.load(unknown)
+    marked = added = unscored = 0
+    for key, occurred in sorted(rule_times.items()):
+        seed = positive.get(key)
+        if seed is not None:
+            positive[key] = dict(seed, rules=rule_seeds[key])
+            marked += 1
+            continue
+        decision = decisions.get(key)
+        if decision is not None:
+            score, limit = decision[0], float(decision[1])
+        else:
+            document = scores.get(key)
+            if document is None or document.get('p_laundering') is None:
+                unscored += 1
+                continue
+            # Its scoring job's threshold is not held for scores this low; it is below this one too.
+            score, limit = document['p_laundering'], float(threshold)
+        positive[key] = dict(txId=key, occurredAt=occurred.astimezone(timezone.utc).isoformat(),
+                             score=score, threshold=limit, rules=rule_seeds[key], ruleOnly=True)
+        times[key] = occurred
+        added += 1
+    return marked, added, unscored
+
+
+def _promote_seeds(connection, execution, edges, decisions, positive, times):
+    """Add the seeds alerts/seed_promotion.py promotes (when the bound binary model defines its values)."""
+    low, floor = _promotion_values(connection, execution)
+    if low is None or floor is None or not positive:
+        return 0
+    # decisions may reach below the promotion floor (context_score_min); promotion sees only its own range.
+    bottom = float(min(low, floor))
+    probability = {key: decision[0] for key, decision in decisions.items() if decision[0] >= bottom}
+    positions = promote(edges, probability, positive, low, floor)
+    for i in positions:
+        key = edges.tx_ids[i]
+        occurred = EPOCH + timedelta(microseconds=edges.occurred_us[i])
+        positive[key] = dict(txId=key, occurredAt=occurred.isoformat(),
+                             score=decisions[key][0], threshold=float(decisions[key][1]))
+        times[key] = occurred
+    return len(positions)
+
+
 def run(connection, execution, context):
     """Stage entry: ⑧ Alert 구성 (ALERTS)."""
     save_alerts(connection, execution)
 
 
 def save_alerts(connection, execution):
+    global POLICY
     if not connection.autocommit:
         raise ProtocolError('Autocommit connection required')
     # Retry a successfully prepared stage without rebuilding the full ledger.
@@ -323,51 +436,79 @@ def save_alerts(connection, execution):
                 return
     started = perf_counter()
     timings = {}
+    # One stage runs per process, so the run's pinned setting becomes the module policy that
+    # every helper here and alert_plan_preparation read. A setting this code cannot run fails
+    # the stage (ValueError -> WORKER_INPUT_INVALID); it never falls back to the default.
+    pinned = load_policy(connection, execution.run_id)
+    if pinned is not None:
+        POLICY = pinned
     threshold,business_at = connection.execute('SELECT threshold_value,business_at FROM analysis.jobs WHERE job_id=%s', (execution.job_id,)).fetchone()
     if threshold is None:
         raise ProtocolError('Frozen threshold is required')
-    scope = Scope(connection, execution.run_id)
-    # Only the seed decision is held per scored transaction of the window: the stored
-    # probability value (jsonb, so 1 stays 1) and its original threshold. Documents load later.
+    scope = Scope(connection, execution.run_id, timedelta(microseconds=POLICY.span_max_us))
+    # Only the decisions a seed, seed promotion or CONTEXT member can use are held: scores at or
+    # above their own threshold, or at or above the lower of the promotion floor and
+    # context_score_min. Lower scores decide nothing here and are fetched on demand through
+    # _Scores when evidence shows them.
+    # CONTEXT members need every score at or above context_score_min as well.
+    cut = _promotion_floor(connection, execution)
+    cut = POLICY.context_score_min if cut is None else min(cut, POLICY.context_score_min)
     decisions = {}
     with connection.transaction(), connection.cursor(name='alert_scores') as cursor:
-        cursor.execute(WINDOW_SCORES, scope.arguments())
+        cursor.execute(WINDOW_SCORES, dict(scope.arguments(), floor=cut))
         for key, probability, value in cursor:
             decisions[key] = (probability, value)
-    current = set()
     with connection.transaction(), connection.cursor(name='alert_current') as cursor:
-        cursor.execute("SELECT tx_id,to_jsonb(s)->'p_laundering' FROM analysis.scores s WHERE run_id=%s",
-                       (execution.run_id,))
+        cursor.execute("SELECT tx_id,to_jsonb(s)->'p_laundering' FROM analysis.scores s"
+                       " WHERE run_id=%s AND s.p_laundering>=least(%s::float8,%s::float8)",
+                       (execution.run_id, threshold, cut))
         for key, probability in cursor:
-            current.add(key)
             decisions[key] = (probability, threshold)
     if any(value is None for _, value in decisions.values()):
         raise ProtocolError('Every frozen score requires its original threshold')
+    # Every TARGET has a current-run score and every current-run score is a TARGET; checked in
+    # the database rather than by holding both ID sets.
+    unscored, stray = connection.execute('''SELECT
+          (SELECT count(*) FROM analysis.input_transactions i WHERE i.run_id=%(run)s AND i.input_role='TARGET'
+             AND i.occurred_at>=%(start)s
+             AND NOT EXISTS(SELECT 1 FROM analysis.scores s WHERE s.run_id=i.run_id AND s.tx_id=i.tx_id)),
+          (SELECT count(*) FROM analysis.scores s WHERE s.run_id=%(run)s
+             AND NOT EXISTS(SELECT 1 FROM analysis.input_transactions i WHERE i.run_id=s.run_id
+                            AND i.tx_id=s.tx_id AND i.input_role='TARGET' AND i.occurred_at>=%(start)s))''',
+        scope.arguments()).fetchone()
+    if unscored or stray:
+        raise ProtocolError('Every frozen TARGET requires current-run scores')
     # Only immutable input is read during computation, without holding row locks.
     # Generator columns are streamed into arrays; no row dictionary is kept.
-    edges, targets, positive, times = _EdgeInput(), set(), {}, {}
+    edges, positive, times = _EdgeInput(), {}, {}
+    rule_seeds, rule_times = _rule_seeds(connection, execution), {}
     with connection.transaction(), connection.cursor(name='alert_input') as cursor:
         cursor.itersize = 2048
         cursor.execute(INPUT_ROWS, scope.arguments())
         for key, role, occurred, from_bank, from_account, to_bank, to_account, usd in cursor:
             edges.add(key, occurred, from_bank, from_account, to_bank, to_account, usd)
-            if role == 'TARGET':
-                targets.add(key)
+            if key in rule_seeds:
+                rule_times[key] = occurred
             decision = decisions.get(key)
             if decision is not None and decision[0] >= decision[1]:
                 positive[key] = dict(txId=key, occurredAt=occurred.astimezone(timezone.utc).isoformat(),
                                      score=decision[0], threshold=float(decision[1]))
                 times[key] = occurred
-    if targets != current:
-        raise ProtocolError('Every frozen TARGET requires current-run scores')
-    scores = _Scores(connection, execution.run_id, frozenset(decisions))
-    del current, decisions, targets
-    days = {day.isoformat(): dict(complete=complete, expectedBanks=expected, completeBanks=received, reports=reports)
-            for day, expected, received, complete, reports in connection.execute(
-                "SELECT business_date,expected_banks,complete_banks,complete,reports FROM analysis.input_coverage"
+    scores = _Scores(connection, execution.run_id, scope.start)
+    days = {day.isoformat(): dict(complete=complete, rowCount=rows)
+            for day, complete, rows in connection.execute(
+                "SELECT business_date,complete,row_count FROM analysis.input_coverage"
                 " WHERE run_id=%s AND business_date>=(%s::timestamptz AT TIME ZONE 'Asia/Seoul')::date",
                 (execution.run_id, scope.start)).fetchall()}
     timings['inputRead'] = (perf_counter() - started) * 1000
+    promotion_started = perf_counter()
+    promoted = _promote_seeds(connection, execution, edges.edges, decisions, positive, times)
+    rule_marked, rule_added, rule_unscored = _add_rule_seeds(rule_seeds, rule_times, decisions, scores,
+                                                             positive, times, threshold)
+    context_eligible = {key: float(probability) for key, (probability, _) in decisions.items()
+                        if probability >= POLICY.context_score_min}
+    del decisions
+    timings['seedPromotion'] = (perf_counter() - promotion_started) * 1000
     candidate_started = perf_counter()
     if positive and not days:
         raise ProtocolError('Frozen coverage is required')
@@ -375,7 +516,7 @@ def save_alerts(connection, execution):
     for alert, owned, core, members, witnesses, version in scope.pinned(connection):
         # Published relations pin the block (I10); a block of another policy is frozen.
         # A seed owned by two OPEN Alerts (an anomaly the generator never creates) stays
-        # with the earliest Alert; the lifecycle then merges or proposes for the other.
+        # with the earliest Alert; the lifecycle then merges the other.
         pinned_ids.append(alert)
         keys = [s['txId'] for s in owned if s['txId'] in positive]
         fresh = [key for key in keys if key not in owned_seen]
@@ -391,8 +532,8 @@ def save_alerts(connection, execution):
     candidates = {key for key, at in times.items() if at >= scope.seed_start}
     candidates -= scope.owned_elsewhere(connection, candidates, pinned_ids)
     seeds = {key: positive[key] for key in candidates | owned_seen}
-    batch = _build_graphs(edges, seeds, seed_groups)
-    del edges
+    batch = _build_graphs(edges, seeds, seed_groups, context_eligible)
+    del edges, context_eligible
     timings['candidateBuild'] = (perf_counter() - candidate_started) * 1000
     member_started = perf_counter()
     # Evidence renders only this run's graph members: read their full rows and scores.
@@ -419,7 +560,9 @@ def save_alerts(connection, execution):
                  inputWindowStart=scope.start.isoformat(), seedRangeStart=scope.seed_start.isoformat(),
                  pinnedAlertCount=len(pinned_ids), plannedAlertCount=len(planned),
                  policyDigest=batch.policy_digest, graphCount=len(batch.graphs),
-                 unassignedSeedCount=len(batch.unassigned),
+                 unassignedSeedCount=len(batch.unassigned), promotedSeedCount=promoted,
+                 ruleSeedCount=rule_marked + rule_added, ruleOnlySeedCount=rule_added,
+                 unscoredRuleSeedCount=rule_unscored,
                  frozenLegacyCount=sum(1 for group in seed_groups if group[4]),
                  duplicateOwnedSeedCount=duplicates,
                  unassignedReasons=dict(Counter(item.reason for item in batch.unassigned)),

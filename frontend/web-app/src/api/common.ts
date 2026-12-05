@@ -49,14 +49,14 @@ export async function refreshCsrf() {
   return csrf
 }
 
-export async function responseError(response: Response, notifyUnauthorized = true, signal?: AbortSignal) {
+export async function responseError(response: Response, notifyUnauthorized: boolean | (() => boolean) = true, signal?: AbortSignal) {
   const problem = (await response.json().catch(() => null)) as ProblemDetail | null
   if (signal?.aborted) throw signal.reason
-  if (response.status === 401 && notifyUnauthorized) {
+  if (response.status === 401 && (typeof notifyUnauthorized === 'function' ? notifyUnauthorized() : notifyUnauthorized)) {
     clearCsrf()
     window.dispatchEvent(new Event('auth-expired'))
   }
-  const hint = response.headers.get('Retry-After')
+  const hint = response.headers?.get('Retry-After')
   const delay = hint == null ? NaN : /^\d+$/.test(hint.trim()) ? Number(hint) * 1000 : Date.parse(hint) - Date.now()
   return new ApiError({ type: 'about:blank', title: response.statusText, code: response.status === 401 ? 'UNAUTHENTICATED' : 'INTERNAL', ...problem, status: response.status }, Number.isFinite(delay) ? Math.max(0, delay) : undefined)
 }
@@ -66,27 +66,48 @@ export type IsoDateTime = string
 /** YYYY-MM-DD */
 export type IsoDate = string
 
-export async function getJson<T>(path: string, params?: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> {
+export async function getJson<T>(path: string, params?: Record<string, string | number | undefined>, control?: AbortSignal | (() => boolean)): Promise<T> {
+  const signal = typeof control === 'function' ? undefined : control
+  const active = typeof control === 'function' ? control : () => true
+  const assertActive = () => { if (!active()) throw new DOMException('화면 이동으로 조회를 중단했습니다.', 'AbortError') }
+  assertActive()
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params ?? {})) {
     if (value !== undefined) query.set(key, String(value))
   }
   const url = query.size ? `${path}?${query}` : path
   const response = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' }, ...(signal ? { signal } : {}) })
-  if (!response.ok) throw await responseError(response, path !== '/api/me', signal)
-  return (await response.json()) as T
+  assertActive()
+  if (!response.ok) {
+    const error = await responseError(response, () => path !== '/api/me' && active(), signal)
+    assertActive()
+    throw error
+  }
+  const result = (await response.json()) as T
+  assertActive()
+  return result
 }
 
-export async function postJson<T>(path: string, body: unknown): Promise<T> {
+type SendOptions = {
+  /** 화면 전체 데이터를 다시 읽게 하는 알림(live-data-changed)을 보내지 않는다. 저장 없이 자주 부르는 요청에 쓴다. */
+  silent?: boolean
+}
+
+async function sendJson<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, options: SendOptions = {}): Promise<T> {
   const token = csrf ?? await refreshCsrf()
   const response = await fetch(path, {
-    method: 'POST',
+    method,
     credentials: 'include',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', [token.headerName]: token.token },
-    body: JSON.stringify(body),
+    headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), [token.headerName]: token.token },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   if (!response.ok) throw await responseError(response)
   const result = (await response.json().catch(() => undefined)) as T
-  if (path.startsWith('/api/v1/')) window.dispatchEvent(new Event(path === '/api/v1/notifications/read' ? 'notifications-changed' : 'live-data-changed'))
+  if (!options.silent && path.startsWith('/api/v1/')) window.dispatchEvent(new Event(path === '/api/v1/notifications/read' ? 'notifications-changed' : 'live-data-changed'))
   return result
 }
+
+export const postJson = <T>(path: string, body: unknown, options?: SendOptions) => sendJson<T>('POST', path, body, options)
+export const putJson = <T>(path: string, body: unknown, options?: SendOptions) => sendJson<T>('PUT', path, body, options)
+/** 본문 없이 보내고, 204 처럼 응답 본문이 없으면 undefined 를 돌려준다. */
+export const deleteJson = <T = void>(path: string, options?: SendOptions) => sendJson<T>('DELETE', path, undefined, options)

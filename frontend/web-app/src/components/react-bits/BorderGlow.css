@@ -1,0 +1,54 @@
+.border-glow-card {
+  --edge-proximity: 0;
+  --cursor-angle: var(--record-glow-rest-angle);
+}
+
+.border-glow-card > .edge-light {
+  position: absolute;
+  inset: calc(var(--record-card-shadow-gutter) * -1);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: var(--record-glow-layer);
+  opacity: 0;
+  transition: opacity var(--record-glow-fade-in) ease-out;
+  mask-image:
+    conic-gradient(
+      from var(--cursor-angle) at center,
+      black var(--record-glow-cone-core), transparent var(--record-glow-cone-falloff),
+      transparent calc(100% - var(--record-glow-cone-falloff)), black calc(100% - var(--record-glow-cone-core))
+    ),
+    linear-gradient(
+      to bottom,
+      transparent var(--card-glow-clip-top, calc(-1 * var(--aml-space-8))),
+      black calc(var(--card-glow-clip-top, calc(-1 * var(--aml-space-8))) + var(--aml-space-8)),
+      black calc(100% - var(--card-glow-clip-bottom, calc(-1 * var(--aml-space-8))) - var(--aml-space-8)),
+      transparent calc(100% - var(--card-glow-clip-bottom, calc(-1 * var(--aml-space-8))))
+    );
+  mask-composite: intersect;
+}
+
+.border-glow-card:not(:hover) > .edge-light {
+  transition: opacity var(--record-glow-fade-out) ease-in-out;
+}
+
+[data-card-glow-scrolling] .border-glow-card > .edge-light { transition: none }
+
+@media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-glassmorphism="false"], [data-reduced-motion="true"])
+    .border-glow-card--record[data-card-spotlight]:hover > .edge-light {
+    opacity: calc((var(--edge-proximity) - var(--record-glow-edge-sensitivity)) /
+      (var(--record-glow-edge-maximum) - var(--record-glow-edge-sensitivity)));
+  }
+}
+
+.border-glow-card > .edge-light::before {
+  content: "";
+  position: absolute;
+  inset: var(--record-card-shadow-gutter);
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 var(--aml-stroke-divider)
+      color-mix(in srgb, var(--record-card-depth-color) var(--record-verdict-glow-strength), transparent),
+    0 0 var(--aml-space-6) color-mix(in srgb, var(--record-card-depth-color) var(--record-glow-inner-strength), transparent),
+    0 0 var(--aml-space-12) color-mix(in srgb, var(--record-card-depth-color) var(--record-glow-outer-strength), transparent);
+}

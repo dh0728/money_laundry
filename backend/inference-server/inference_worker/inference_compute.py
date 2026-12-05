@@ -19,9 +19,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from inference_worker.model_adapter import run_model
-from inference_worker.replica import Replica, ReplicaMismatch
+from inference_worker.replica import REPLICA_FILES, Replica, ReplicaMismatch
 from common.model_contract import ModelExecutionError, model_failure
-from common.worker_transport import Request, ProtocolError, decode, encode, descriptor, tx_ids
+from common.score_contract import key_column
+from common.worker_transport import Request, ProtocolError, decode, encode, descriptor, key_ids
 from models import registry
 
 
@@ -151,7 +152,7 @@ def execute(directory):
                 if len(data) != entry.get("size_bytes") or hashlib.sha256(data).hexdigest() != entry.get("sha256"):
                     raise ProtocolError("Input checksum mismatch")
                 inputs[name] = pq.read_table(io.BytesIO(data))
-            ids = tx_ids(inputs["targets"])
+            ids = key_ids(inputs["targets"], key_column(request.model_kind))
             if type(manifest.get("target_row_count")) is not int or len(ids) != manifest["target_row_count"]:
                 raise ProtocolError("TARGET count mismatch")
             if "replica" in payload:
@@ -160,8 +161,10 @@ def execute(directory):
                 # input, or its own state kept next to the copy).
                 with Replica(payload["replica_dir"]).locked() as replica:
                     ledger = replica.apply(payload["replica"], inputs)
-                    scores = run_model({"targets": inputs["targets"], "ledger": ledger},
-                                       request.model_kind, **request.versions())
+                    # The request's own files (targets, and an Alert type request's
+                    # alert_transactions) with the copy in place of the materials.
+                    own = {name: table for name, table in inputs.items() if name not in REPLICA_FILES}
+                    scores = run_model(dict(own, ledger=ledger), request.model_kind, **request.versions())
             else:
                 scores = run_model(inputs, request.model_kind, **request.versions())
             try:
