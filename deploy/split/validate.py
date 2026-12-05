@@ -90,7 +90,8 @@ def main():
         prod_env.update(PROD_API_IMAGE="example.invalid/aml:validation", AWS_REGION="ap-northeast-2",
                         PROD_WORKER_MODE="demo", PROD_INFERENCE_API_URL="https://gpu.example:31575/prod",
                         PROD_INFERENCE_API_TOKEN="remote-test-token",
-                        PROD_INFERENCE_CA_HOST_FILE="/opt/aml/certs/inference/kubesphere/ca.crt")
+                        PROD_INFERENCE_CA_HOST_FILE="/opt/aml/certs/inference/naver/ca.crt",
+                        PROD_ANTHROPIC_API_KEY="ai-test-only")
         result = subprocess.run(["docker", "compose", "--env-file", str(empty), "-f", str(prod_base),
                                  "-f", str(root / "backend/inference.prod.yaml"), "config", "--format", "json"],
                                 env=prod_env, cwd=folder, capture_output=True, text=True, check=True)
@@ -99,6 +100,9 @@ def main():
         assert api["environment"]["INFERENCE_API_URL"] == "https://gpu.example:31575/prod"
         assert api["environment"]["INFERENCE_ALLOW_LOOPBACK"] == "false"
         assert api["environment"]["INFERENCE_CA_FILE"] == "/app/certs/inference-ca.crt"
+        assert api["environment"]["INGEST_MAX_SIZE_BYTES"] == "1073741824"
+        assert api["environment"]["WORKER_TIMEOUT"] == "PT120M"
+        assert api["environment"]["ANTHROPIC_API_KEY"] == "ai-test-only"
         validate_inference_mount(api["volumes"],
                                  (root / "backend/inference.prod.yaml").read_text(encoding="utf-8"))
         # Check every shell block without evaluating GitHub expressions or executing it.
