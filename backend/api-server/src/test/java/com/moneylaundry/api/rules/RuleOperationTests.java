@@ -284,10 +284,8 @@ class RuleOperationTests {
     long rule = number(created.get("ruleId"));
     long v1 = number(created.get("versionId"));
 
-    // 지금 조건으로 끝낸 백테스트가 있어야 시험 운영 · 승인 요청을 할 수 있다
-    command(rule, "START_SHADOW", v1, 0, "").andExpect(status().isConflict());
+    // 백테스트는 검증 도구일 뿐, 없어도 시험 운영 · 승인 요청을 할 수 있다
     command(rule, "NO_SUCH", v1, 0, "").andExpect(status().isBadRequest());
-    backtest(v1);
     var shadow = json(command(rule, "START_SHADOW", v1, 0, "").andExpect(status().isOk()));
     assertThat(shadow.get("status")).isEqualTo("SHADOW");
     assertThat(number(part(shadow, "working").get("revision"))).isEqualTo(1L);
