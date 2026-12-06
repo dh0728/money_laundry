@@ -41,10 +41,10 @@ final class RuleTransitions {
       Map.of(
           "START_SHADOW",
           new Transition(
-              Set.of("DRAFT"), "SHADOW", "SHADOW_STARTED", Who.AUTHOR_OR_ADMIN, true, false),
+              Set.of("DRAFT"), "SHADOW", "SHADOW_STARTED", Who.AUTHOR_OR_ADMIN, false, false),
           "SUBMIT",
           new Transition(
-              Set.of("DRAFT", "SHADOW"), "PENDING", "SUBMITTED", Who.AUTHOR, true, false),
+              Set.of("DRAFT", "SHADOW"), "PENDING", "SUBMITTED", Who.AUTHOR, false, false),
           "WITHDRAW",
           new Transition(
               Set.of("SHADOW", "PENDING"), "DRAFT", "WITHDRAWN", Who.AUTHOR, false, false),
