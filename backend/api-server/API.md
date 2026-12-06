@@ -543,8 +543,8 @@ TRANSFER는 Episode 측 이벤트 하나만 알림으로 제공한다. 같은 �
 
   | action | 누가 | 전 → 후 | 조건 | 사유(`comment`) |
   |---|---|---|---|---|
-  | START_SHADOW | 작성자·ADMIN | DRAFT → SHADOW | 지금 조건으로 끝낸 백테스트 | |
-  | SUBMIT | 작성자 | DRAFT·SHADOW → PENDING | 지금 조건으로 끝낸 백테스트 | |
+  | START_SHADOW | 작성자·ADMIN | DRAFT → SHADOW | | |
+  | SUBMIT | 작성자 | DRAFT·SHADOW → PENDING | | |
   | WITHDRAW | 작성자 | SHADOW·PENDING → DRAFT | | |
   | APPROVE | ADMIN | PENDING → ACTIVE. 기존 운영 버전(ACTIVE·PAUSED)은 RETIRED | | 필수 |
   | REJECT | ADMIN | PENDING → DRAFT | | 필수 |
